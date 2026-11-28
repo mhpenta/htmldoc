@@ -151,7 +151,7 @@ Run `go test ./...` from the module root to verify rows, column counts, table or
 
 ## Options
 
-Functional `Option` helpers are defined in [plaintext_api.go](plaintext_api.go); struct options (`ParseOptions`, `ExtractorOptions`, `Request`, `TableRules`, `TextOptions`, `TableOptions`, `RecordOptions`) are defined in [api.go](api.go).
+Functional `Option` helpers are defined in [options.go](options.go); struct options (`ParseOptions`, `ExtractorOptions`, `Request`, `TableRules`, `TextOptions`, `TableOptions`, `RecordOptions`) are defined in [api.go](api.go).
 
 - **Scope:** `WithScope`, `WithMainContent`, `WithSelector`
 - **Plaintext:** `WithImagesAsMarkdown`, `WithCSVTables`, `WithoutCSVTables`

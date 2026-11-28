@@ -178,42 +178,6 @@ type Result struct {
 	SourceMap *SourceMap
 }
 
-type TableKind string
-
-const (
-	TableHTML    TableKind = "table"
-	TableDivGrid TableKind = "grid"
-)
-
-// TableID identifies a table source within a parsed page. The zero value has no source.
-type TableID struct {
-	Kind   TableKind
-	NodeID NodeID
-}
-
-type Table struct {
-	ID, ParentID                 TableID
-	SourceNumber                 int // One-based among all <table> elements in the parsed document. Zero for inferred grids.
-	PublishedNumber              int // One-based position in the returned table slice.
-	RowCount, ColCount           int
-	HeaderRows                   int
-	Rows                         [][]string
-	CSV, CSVPreview, Label, HTML string
-	CSVLength                    int
-}
-
-// RowsView provides read-only access to the rectangular grid supplied to LabelFunc.
-type RowsView struct{ rows [][]string }
-
-func (v RowsView) NumRows() int { return len(v.rows) }
-func (v RowsView) NumCols() int {
-	if len(v.rows) == 0 {
-		return 0
-	}
-	return len(v.rows[0])
-}
-func (v RowsView) Cell(row, col int) string { return v.rows[row][col] }
-
 type TableLimitError struct {
 	TableID TableID
 	Reason  string

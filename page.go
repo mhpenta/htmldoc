@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"unicode/utf8"
 
@@ -219,4 +220,70 @@ func (q *extraction) charge(output string, n int) error {
 	}
 	q.output += int64(n)
 	return nil
+}
+
+// payload charges the representation as it is written, before growing it.
+type payload struct {
+	q      *extraction
+	output string
+	b      strings.Builder
+}
+
+func (p *payload) WriteString(s string) (int, error) {
+	if err := p.q.charge(p.output, len(s)); err != nil {
+		return 0, err
+	}
+	return p.b.WriteString(s)
+}
+func (p *payload) Write(b []byte) (int, error) {
+	if err := p.q.charge(p.output, len(b)); err != nil {
+		return 0, err
+	}
+	return p.b.Write(b)
+}
+func (p *payload) WriteByte(v byte) error {
+	if err := p.q.charge(p.output, 1); err != nil {
+		return err
+	}
+	return p.b.WriteByte(v)
+}
+
+func (q *extraction) visibleHTML(w io.Writer, n *html.Node) error {
+	if err := q.ctx.Err(); err != nil {
+		return err
+	}
+	root, err := q.renderNode(n, n.NextSibling)
+	if err != nil {
+		return err
+	}
+	return html.Render(w, root)
+}
+
+// Render follows FirstChild and NextSibling. Share original branches wherever
+// those links still fit, retaining the original ancestry for namespace checks.
+// This view belongs to one render and never changes the indexed page.
+func (q *extraction) renderNode(n, next *html.Node) (*html.Node, error) {
+	first := n.FirstChild
+	if q.Info(n).HasHidden {
+		first = nil
+		for c := n.LastChild; c != nil; c = c.PrevSibling {
+			if err := q.ctx.Err(); err != nil {
+				return nil, err
+			}
+			if q.Info(c).Hidden {
+				continue
+			}
+			var err error
+			first, err = q.renderNode(c, first)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if first == n.FirstChild && next == n.NextSibling {
+		return n, nil
+	}
+	cp := *n
+	cp.FirstChild, cp.NextSibling = first, next
+	return &cp, nil
 }
