@@ -1,0 +1,506 @@
+[
+  {
+    "fixture": "self-closing-inline-xbrl",
+    "keepSingleRow": false,
+    "count": 2,
+    "tables": [
+      {
+        "source": 1,
+        "published": 1,
+        "csv": "self-closing-inline-xbrl-1.csv"
+      },
+      {
+        "source": 2,
+        "published": 2,
+        "csv": "self-closing-inline-xbrl-2.csv"
+      }
+    ]
+  },
+  {
+    "fixture": "regional-sales-multiline-labels",
+    "keepSingleRow": false,
+    "count": 1,
+    "tables": [
+      {
+        "source": 1,
+        "published": 1,
+        "csv": "regional-sales-multiline-labels-1.csv"
+      }
+    ]
+  },
+  {
+    "fixture": "registration-line-breaks",
+    "keepSingleRow": false,
+    "count": 1,
+    "tables": [
+      {
+        "source": 1,
+        "published": 1,
+        "csv": "registration-line-breaks-1.csv"
+      }
+    ]
+  },
+  {
+    "fixture": "single-row-numeric-values",
+    "keepSingleRow": true,
+    "count": 1,
+    "tables": [
+      {
+        "source": 1,
+        "published": 1,
+        "csv": "single-row-numeric-values-1.csv"
+      }
+    ]
+  },
+  {
+    "fixture": "single-row-text-value",
+    "keepSingleRow": true,
+    "count": 1,
+    "tables": [
+      {
+        "source": 1,
+        "published": 1,
+        "csv": "single-row-text-value-1.csv"
+      }
+    ]
+  },
+  {
+    "fixture": "amr-2023-q1-earnings",
+    "keepSingleRow": false,
+    "count": 23,
+    "tables": [
+      {
+        "source": 2,
+        "published": 1,
+        "csv": "amr-2023-q1-earnings-2.csv"
+      },
+      {
+        "source": 3,
+        "published": 2,
+        "csv": "amr-2023-q1-earnings-3.csv"
+      },
+      {
+        "source": 4,
+        "published": 3,
+        "csv": "amr-2023-q1-earnings-4.csv"
+      },
+      {
+        "source": 5,
+        "published": 4,
+        "csv": "amr-2023-q1-earnings-5.csv"
+      },
+      {
+        "source": 6,
+        "published": 5,
+        "csv": "amr-2023-q1-earnings-6.csv"
+      },
+      {
+        "source": 7,
+        "published": 6,
+        "csv": "amr-2023-q1-earnings-7.csv"
+      },
+      {
+        "source": 8,
+        "published": 7,
+        "csv": "amr-2023-q1-earnings-8.csv"
+      },
+      {
+        "source": 9,
+        "published": 8,
+        "csv": "amr-2023-q1-earnings-9.csv"
+      },
+      {
+        "source": 10,
+        "published": 9,
+        "csv": "amr-2023-q1-earnings-10.csv"
+      },
+      {
+        "source": 11,
+        "published": 10,
+        "csv": "amr-2023-q1-earnings-11.csv"
+      },
+      {
+        "source": 12,
+        "published": 11,
+        "csv": "amr-2023-q1-earnings-12.csv"
+      },
+      {
+        "source": 13,
+        "published": 12,
+        "csv": "amr-2023-q1-earnings-13.csv"
+      },
+      {
+        "source": 14,
+        "published": 13,
+        "csv": "amr-2023-q1-earnings-14.csv"
+      },
+      {
+        "source": 15,
+        "published": 14,
+        "csv": "amr-2023-q1-earnings-15.csv",
+        "filingCSV": "reviewed/amr-2023-q1-earnings-15.csv"
+      },
+      {
+        "source": 16,
+        "published": 15,
+        "csv": "amr-2023-q1-earnings-16.csv"
+      },
+      {
+        "source": 17,
+        "published": 16,
+        "csv": "amr-2023-q1-earnings-17.csv"
+      },
+      {
+        "source": 18,
+        "published": 17,
+        "csv": "amr-2023-q1-earnings-18.csv"
+      },
+      {
+        "source": 19,
+        "published": 18,
+        "csv": "amr-2023-q1-earnings-19.csv"
+      },
+      {
+        "source": 20,
+        "published": 19,
+        "csv": "amr-2023-q1-earnings-20.csv"
+      },
+      {
+        "source": 21,
+        "published": 20,
+        "csv": "amr-2023-q1-earnings-21.csv"
+      },
+      {
+        "source": 22,
+        "published": 21,
+        "csv": "amr-2023-q1-earnings-22.csv"
+      },
+      {
+        "source": 23,
+        "published": 22,
+        "csv": "amr-2023-q1-earnings-23.csv"
+      },
+      {
+        "source": 24,
+        "published": 23,
+        "csv": "amr-2023-q1-earnings-24.csv"
+      }
+    ]
+  },
+  {
+    "fixture": "hims-2023-q3-earnings",
+    "keepSingleRow": false,
+    "count": 7,
+    "tables": [
+      {
+        "source": 1,
+        "published": 1,
+        "csv": "hims-2023-q3-earnings-1.csv"
+      },
+      {
+        "source": 2,
+        "published": 2,
+        "csv": "hims-2023-q3-earnings-2.csv"
+      },
+      {
+        "source": 3,
+        "published": 3,
+        "csv": "hims-2023-q3-earnings-3.csv",
+        "filingCSV": "reviewed/hims-2023-q3-earnings-3.csv"
+      },
+      {
+        "source": 4,
+        "published": 4,
+        "csv": "hims-2023-q3-earnings-4.csv"
+      },
+      {
+        "source": 5,
+        "published": 5,
+        "csv": "hims-2023-q3-earnings-5.csv"
+      },
+      {
+        "source": 6,
+        "published": 6,
+        "csv": "hims-2023-q3-earnings-6.csv"
+      },
+      {
+        "source": 7,
+        "published": 7,
+        "csv": "hims-2023-q3-earnings-7.csv"
+      }
+    ]
+  },
+  {
+    "fixture": "nrp-mineral-rights",
+    "keepSingleRow": false,
+    "count": 1,
+    "tables": [
+      {
+        "source": 1,
+        "published": 1,
+        "csv": "nrp-mineral-rights-1.csv"
+      }
+    ]
+  },
+  {
+    "fixture": "jpm-wholesale-credit-exposure",
+    "keepSingleRow": false,
+    "count": 1,
+    "tables": [
+      {
+        "source": 1,
+        "published": 1,
+        "csv": "jpm-wholesale-credit-exposure-1.csv"
+      }
+    ]
+  },
+  {
+    "fixture": "pagerduty-comprehensive-loss",
+    "keepSingleRow": false,
+    "count": 1,
+    "tables": [
+      {
+        "source": 1,
+        "published": 1,
+        "csv": "pagerduty-comprehensive-loss-1.csv"
+      }
+    ]
+  },
+  {
+    "fixture": "sap-guidance-range",
+    "keepSingleRow": true,
+    "count": 1,
+    "tables": [
+      {
+        "source": 1,
+        "published": 1,
+        "csv": "sap-guidance-range-1.csv"
+      }
+    ]
+  },
+  {
+    "fixture": "sap-2023-results-and-outlook",
+    "keepSingleRow": true,
+    "count": 3,
+    "tables": [
+      {
+        "source": 1,
+        "published": 1,
+        "csv": "sap-2023-results-and-outlook-1.csv"
+      },
+      {
+        "source": 2,
+        "published": 2,
+        "csv": "sap-2023-results-and-outlook-2.csv"
+      },
+      {
+        "source": 3,
+        "published": 3,
+        "csv": "sap-2023-results-and-outlook-3.csv"
+      }
+    ]
+  },
+  {
+    "fixture": "celsius-2020-q3-filing",
+    "keepSingleRow": false,
+    "count": 35,
+    "tables": [
+      {
+        "source": 1,
+        "published": 1,
+        "csv": "celsius-2020-q3-filing-1.csv"
+      },
+      {
+        "source": 2,
+        "published": 2,
+        "csv": "celsius-2020-q3-filing-2.csv"
+      },
+      {
+        "source": 3,
+        "published": 3,
+        "csv": "celsius-2020-q3-filing-3.csv"
+      },
+      {
+        "source": 5,
+        "published": 4,
+        "csv": "celsius-2020-q3-filing-5.csv",
+        "filingCSV": "reviewed/celsius-2020-q3-filing-5.csv"
+      },
+      {
+        "source": 7,
+        "published": 5,
+        "csv": "celsius-2020-q3-filing-7.csv"
+      },
+      {
+        "source": 9,
+        "published": 6,
+        "csv": "celsius-2020-q3-filing-9.csv"
+      },
+      {
+        "source": 10,
+        "published": 7,
+        "csv": "celsius-2020-q3-filing-10.csv"
+      },
+      {
+        "source": 11,
+        "published": 8,
+        "csv": "celsius-2020-q3-filing-11.csv"
+      },
+      {
+        "source": 15,
+        "published": 9,
+        "csv": "celsius-2020-q3-filing-15.csv",
+        "filingCSV": "reviewed/celsius-2020-q3-filing-15.csv"
+      },
+      {
+        "source": 17,
+        "published": 10,
+        "csv": "celsius-2020-q3-filing-17.csv",
+        "filingCSV": "reviewed/celsius-2020-q3-filing-17.csv"
+      },
+      {
+        "source": 22,
+        "published": 11,
+        "csv": "celsius-2020-q3-filing-22.csv"
+      },
+      {
+        "source": 24,
+        "published": 12,
+        "csv": "celsius-2020-q3-filing-24.csv"
+      },
+      {
+        "source": 27,
+        "published": 13,
+        "csv": "celsius-2020-q3-filing-27.csv"
+      },
+      {
+        "source": 29,
+        "published": 14,
+        "csv": "celsius-2020-q3-filing-29.csv",
+        "filingCSV": "reviewed/celsius-2020-q3-filing-29.csv"
+      },
+      {
+        "source": 32,
+        "published": 15,
+        "csv": "celsius-2020-q3-filing-32.csv"
+      },
+      {
+        "source": 36,
+        "published": 16,
+        "csv": "celsius-2020-q3-filing-36.csv"
+      },
+      {
+        "source": 37,
+        "published": 17,
+        "csv": "celsius-2020-q3-filing-37.csv"
+      },
+      {
+        "source": 39,
+        "published": 18,
+        "csv": "celsius-2020-q3-filing-39.csv",
+        "filingCSV": "reviewed/celsius-2020-q3-filing-39.csv"
+      },
+      {
+        "source": 40,
+        "published": 19,
+        "csv": "celsius-2020-q3-filing-40.csv",
+        "filingCSV": "reviewed/celsius-2020-q3-filing-40.csv"
+      },
+      {
+        "source": 41,
+        "published": 20,
+        "csv": "celsius-2020-q3-filing-41.csv",
+        "filingCSV": "reviewed/celsius-2020-q3-filing-41.csv"
+      },
+      {
+        "source": 43,
+        "published": 21,
+        "csv": "celsius-2020-q3-filing-43.csv",
+        "filingCSV": "reviewed/celsius-2020-q3-filing-43.csv"
+      },
+      {
+        "source": 45,
+        "published": 22,
+        "csv": "celsius-2020-q3-filing-45.csv"
+      },
+      {
+        "source": 46,
+        "published": 23,
+        "csv": "celsius-2020-q3-filing-46.csv"
+      },
+      {
+        "source": 48,
+        "published": 24,
+        "csv": "celsius-2020-q3-filing-48.csv"
+      },
+      {
+        "source": 50,
+        "published": 25,
+        "csv": "celsius-2020-q3-filing-50.csv"
+      },
+      {
+        "source": 52,
+        "published": 26,
+        "csv": "celsius-2020-q3-filing-52.csv"
+      },
+      {
+        "source": 54,
+        "published": 27,
+        "csv": "celsius-2020-q3-filing-54.csv"
+      },
+      {
+        "source": 59,
+        "published": 28,
+        "csv": "celsius-2020-q3-filing-59.csv",
+        "filingCSV": "reviewed/celsius-2020-q3-filing-59.csv"
+      },
+      {
+        "source": 60,
+        "published": 29,
+        "csv": "celsius-2020-q3-filing-60.csv"
+      },
+      {
+        "source": 62,
+        "published": 30,
+        "csv": "celsius-2020-q3-filing-62.csv"
+      },
+      {
+        "source": 63,
+        "published": 31,
+        "csv": "celsius-2020-q3-filing-63.csv"
+      },
+      {
+        "source": 66,
+        "published": 32,
+        "csv": "celsius-2020-q3-filing-66.csv"
+      },
+      {
+        "source": 67,
+        "published": 33,
+        "csv": "celsius-2020-q3-filing-67.csv"
+      },
+      {
+        "source": 75,
+        "published": 34,
+        "csv": "celsius-2020-q3-filing-75.csv"
+      },
+      {
+        "source": 76,
+        "published": 35,
+        "csv": "celsius-2020-q3-filing-76.csv"
+      }
+    ]
+  },
+  {
+    "fixture": "celsius-2020-q3-operations",
+    "keepSingleRow": false,
+    "count": 1,
+    "tables": [
+      {
+        "source": 1,
+        "published": 1,
+        "csv": "celsius-2020-q3-operations-1.csv"
+      }
+    ]
+  }
+]

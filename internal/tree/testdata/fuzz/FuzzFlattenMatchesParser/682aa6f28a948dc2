@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("0($00(00(00(00(1B$17Z00\xfe\xfe\xfe\xfe\xfe$B)118000000000")

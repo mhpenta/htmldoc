@@ -1,0 +1,52 @@
+,"Nine Months Ended September 30,","Nine Months Ended September 30,"
+,2023,2022
+Operating activities,,
+Net loss,"$(24,791)","$(54,771)"
+Adjustments to reconcile net loss to net cash used in operating activities:,,
+Depreciation and amortization,"6,857","5,464"
+Stock-based compensation,"48,289","30,467"
+Change in fair value of liabilities,"1,056","(1,012)"
+Net (accretion) amortization on securities,"(4,034)",986
+Benefit for deferred taxes,(30),(380)
+Impairment of long-lived assets,429,"1,127"
+Non-cash operating lease cost,"1,412","1,156"
+Non-cash acquisition-related costs,"2,264",(198)
+Non-cash other,87,—
+Changes in operating assets and liabilities:,,
+Inventory,(430),"(8,789)"
+Prepaid expenses and other current assets,(401),"(3,644)"
+Other long-term assets,(39),7
+Accounts payable,"4,401","13,332"
+Accrued liabilities,"14,912","5,520"
+Deferred revenue,"2,920","(1,064)"
+Operating lease liabilities,"(1,402)","(1,165)"
+Earn-out payable,—,"(6,848)"
+Net cash provided by (used in) operating activities,"51,500","(19,812)"
+Investing activities,,
+Purchases of investments,"(136,415)","(136,816)"
+Maturities of investments,"117,334","134,759"
+Proceeds from sales of investments,"1,574","35,846"
+Investment in website and mobile application development and internal-use software,"(6,705)","(3,320)"
+"Purchases of property, equipment, and intangible assets","(8,589)","(1,314)"
+Deferred consideration paid for acquisitions,—,(459)
+Net cash (used in) provided by investing activities,"(32,801)","28,696"
+Financing activities,,
+Proceeds from exercise of vested stock options,"1,691","2,157"
+Payments for taxes related to net share settlement of equity awards,"(10,101)","(2,364)"
+Proceeds from employee stock purchase plan,898,553
+Payments for earn-out consideration for acquisitions,—,"(23,014)"
+Net cash used in financing activities,"(7,512)","(22,668)"
+Foreign currency effect on cash and cash equivalents,37,(36)
+"Increase (decrease) in cash, cash equivalents, and restricted cash","11,224","(13,820)"
+"Cash, cash equivalents, and restricted cash at beginning of period","47,628","72,640"
+"Cash, cash equivalents, and restricted cash at end of period","$58,852","$58,820"
+"Reconciliation of cash, cash equivalents, and restricted cash",,
+Cash and cash equivalents,"$57,996","$57,964"
+Restricted cash,856,856
+"Total cash, cash equivalents, and restricted cash","$58,852","$58,820"
+Supplemental disclosures of cash flow information,,
+Cash paid for taxes,$645,$588
+Non-cash investing and financing activities,,
+Purchase of property and equipment included in accounts payable,"$5,237",$—
+Right-of-use asset obtained in exchange for lease liability,591,"1,206"
+Vesting of early exercised stock options,—,113
