@@ -1,0 +1,135 @@
+[
+  {
+    "name": "inline words retain spaces",
+    "html": "<body><p>Revenue <b>grew</b> by 20%.</p></body>",
+    "quote": "Revenue grew by 20%.",
+    "expected": "Revenue grew by 20%."
+  },
+  {
+    "name": "quoted typography and NBSP",
+    "html": "<p>Management said ‘we’re growing’ by\u00a020%.</p>",
+    "quote": "Management said 'we're growing' by 20%.",
+    "expected": "Management said ‘we’re growing’ by\u00a020%."
+  },
+  {
+    "name": "HTML entities",
+    "html": "<p>A&amp;B earned €10 million.</p>",
+    "quote": "A&B earned €10 million.",
+    "expected": "A&B earned €10 million."
+  },
+  {
+    "name": "astral Unicode",
+    "html": "<p>😀 Before. Revenue was €10 million.</p>",
+    "quote": "Revenue was €10 million.",
+    "expected": "Revenue was €10 million."
+  },
+  {
+    "name": "joined scoped paragraphs with excluded chrome",
+    "html": "<div class='transcript-content'><h4>Call title</h4><div class='speaker-info'>CEO</div><div><p>Revenue rose.</p></div>\n<div class='speaker-info'>Analyst</div><div><p>Demand is strong.</p></div></div>",
+    "rootSelector": ".transcript-content",
+    "excludeTags": ["h4"],
+    "excludeClasses": ["speaker-info"],
+    "quote": "Revenue rose.Demand is strong.",
+    "expected": "Revenue rose.\nDemand is strong."
+  },
+  {
+    "name": "extracted scoped paragraph separators",
+    "html": "<div class='transcript-content'><p>Revenue rose.</p><div class='speaker-info'>CEO</div><p>Demand is strong.</p></div>",
+    "rootSelector": ".transcript-content",
+    "excludeClasses": ["speaker-info"],
+    "quote": "Revenue rose. Demand is strong.",
+    "expected": "Revenue rose.\nDemand is strong."
+  },
+  {
+    "name": "repeated exact quote is ambiguous",
+    "html": "<p>Revenue rose.</p><p>Revenue rose.</p>",
+    "quote": "Revenue rose.",
+    "error": "quote_ambiguous"
+  },
+  {
+    "name": "context selects occurrence",
+    "html": "<p>Earlier revenue rose.</p><p>Later revenue rose.</p>",
+    "quote": "revenue rose.",
+    "prefix": "Later ",
+    "expected": "revenue rose."
+  },
+  {
+    "name": "wrong context fails even for unique quote",
+    "html": "<p>Revenue rose.</p>",
+    "quote": "rose",
+    "prefix": "Profit ",
+    "error": "quote_context_mismatch"
+  },
+  {
+    "name": "changed numeric value fails",
+    "html": "<p>Revenue was $60 million.</p>",
+    "quote": "Revenue was $50 million.",
+    "error": "quote_not_found"
+  },
+  {
+    "name": "minus sign is meaningful",
+    "html": "<p>Growth was -10%.</p>",
+    "quote": "Growth was 10%.",
+    "error": "quote_not_found"
+  },
+  {
+    "name": "word whitespace is meaningful",
+    "html": "<p>Forecast is 1 0 million.</p>",
+    "quote": "Forecast is 10 million.",
+    "error": "quote_not_found"
+  },
+  {
+    "name": "case is meaningful",
+    "html": "<p>US revenue rose.</p>",
+    "quote": "us revenue rose.",
+    "error": "quote_not_found"
+  },
+  {
+    "name": "application and hidden content are excluded",
+    "html": "<body><div id='loadingDiv'>Please wait</div><div class='button-container'>Table Link</div><div data-app-ui='1'>Chrome</div><div style='DISPLAY: none !important'>Revenue was $50 million.</div><ix:hidden>Revenue was $50 million.</ix:hidden><p>Revenue was $60 million.</p></body>",
+    "excludeIDs": ["loadingDiv"],
+    "excludeClasses": ["button-container"],
+    "excludeAttributes": ["data-app-ui"],
+    "quote": "Revenue was $50 million.",
+    "error": "quote_not_found"
+  },
+  {
+    "name": "inline whitespace between elements survives",
+    "html": "<p><b>Revenue</b> <i>rose</i>.</p>",
+    "quote": "Revenue rose.",
+    "expected": "Revenue rose."
+  },
+  {
+    "name": "table cells have distinct values",
+    "html": "<table><tr><td>Revenue</td><td>$50 million</td></tr></table>",
+    "quote": "Revenue $50 million",
+    "expected": "Revenue\n$50 million"
+  },
+  {
+    "name": "empty query fails",
+    "html": "<p>Revenue rose.</p>",
+    "quote": "\u00a0 ",
+    "error": "invalid_quote_anchor"
+  },
+  {
+    "name": "joined context crosses excluded speaker boundary",
+    "html": "<div class='transcript-content'><p>Earlier remarks.</p><div class='speaker-info'>CEO</div><p>Revenue rose.</p><p>Later remarks.</p><div class='speaker-info'>Analyst</div><p>Revenue rose.</p></div>",
+    "rootSelector": ".transcript-content",
+    "excludeClasses": ["speaker-info"],
+    "quote": "Revenue rose.",
+    "prefix": "Later remarks.",
+    "expected": "Revenue rose."
+  },
+  {
+    "name": "numeric paragraph boundaries are meaningful",
+    "html": "<p>Forecast is 1</p><p>0 million.</p>",
+    "quote": "Forecast is 10 million.",
+    "error": "quote_not_found"
+  },
+  {
+    "name": "word paragraph boundaries are meaningful",
+    "html": "<p>Revenue in</p><p>creased.</p>",
+    "quote": "Revenue increased.",
+    "error": "quote_not_found"
+  }
+]

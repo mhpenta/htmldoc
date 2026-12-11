@@ -97,7 +97,11 @@ func (m *SourceMap) NodeRanges(start, end int) ([]NodeRange, error) {
 	return out, nil
 }
 
-func isWhitespace(r rune) bool {
+// IsWhitespace reports whether r is an ECMAScript whitespace character so
+// server and browser text extraction agree even where Go's unicode.IsSpace
+// differs (for example, U+0085 NEL is not ECMAScript whitespace, whereas
+// U+FEFF BOM is).
+func IsWhitespace(r rune) bool {
 	return r >= '\t' && r <= '\r' || r == ' ' || r == 0xa0 || r == 0x1680 || r >= 0x2000 && r <= 0x200a || r == 0x2028 || r == 0x2029 || r == 0x202f || r == 0x205f || r == 0x3000 || r == 0xfeff
 }
 func needsLF(s string) bool {
@@ -105,10 +109,10 @@ func needsLF(s string) bool {
 		return false
 	}
 	r, _ := utf8.DecodeLastRuneInString(s)
-	return !isWhitespace(r)
+	return !IsWhitespace(r)
 }
 func (q *extraction) omitWhitespace(n *html.Node) bool {
-	if strings.TrimFunc(n.Data, isWhitespace) != "" {
+	if strings.TrimFunc(n.Data, IsWhitespace) != "" {
 		return false
 	}
 	prev, next := n.PrevSibling, n.NextSibling

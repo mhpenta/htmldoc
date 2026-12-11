@@ -95,6 +95,31 @@ fmt.Println(res.Tables[0].CSV)
 fmt.Println(res.SourceMap.Text)
 ```
 
+### Quote anchoring (`anchor`)
+
+`github.com/mhpenta/htmldoc/anchor` creates and resolves versioned exact-quote anchors (`{Quote, Prefix, Suffix, SourceTextHash}`) over a `SourceMap`, and embeds the matching browser runtime (`anchor.Script` / `quote_anchor.js`) for DOM highlighting:
+
+```go
+doc, err := anchor.FromHTML(ctx, htmlBytes, anchor.Options{
+	Scope: htmldoc.ScopeBody(),
+})
+a, match, err := doc.Create("Revenue grew 20%.", "", "")
+ranges, err := doc.NodeRanges(match.Start, match.End)
+```
+
+Or wrap an already-parsed `*htmldoc.SourceMap` with `anchor.New(sm)`.
+
+### Structure-aware chunking (`chunk`)
+
+`github.com/mhpenta/htmldoc/chunk` splits a `SourceMap` into contiguous byte-offset chunks that preserve whole table rows (`<tr>`) and (with an optional `SentenceSplitter`) whole sentences across inline markup:
+
+```go
+chunks := chunk.SourceMap(sm, chunk.Options{
+	TargetBytes: 1500,
+	Splitter:    mySentenceSplitter, // optional; nil splits at block boundaries
+})
+```
+
 `*Page` is safe for concurrent use and also provides `PlainText`, `Tables`, `Records`, and `SourceMap`. Set custom exclusions in `ParseOptions.Visibility` and byte caps in `ParseOptions.Limits`.
 
 ## Concurrency, timeouts, and limits
