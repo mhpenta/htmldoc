@@ -6,7 +6,6 @@ import (
 	"io"
 	"iter"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,12 +23,11 @@ const (
 
 	sentenceWordRatioThreshold = 0.7
 	minWordsForSentence        = 4
+	maxUnitHeaderTokens        = 8
 )
 
-var isoDatePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-
 var monthTokens = []string{
-	"january", "february", "march", "april", "may", "june",
+	"january", "february", "march", "april", "june",
 	"july", "august", "september", "october", "november", "december",
 	"jan", "feb", "mar", "apr", "jun",
 	"jul", "aug", "sep", "sept", "oct", "nov", "dec",
@@ -41,9 +39,10 @@ var unitHeaderPhrases = []string{
 	"in billions",
 }
 
-// IsMostlyText classifies whether a CSV table is predominantly prose rather than
-// numeric/structured data. Numeric tokens, currency symbols, dates, month names,
-// and financial scale headers are counted as non-text.
+// IsMostlyText classifies whether a comma-delimited CSV table is predominantly
+// prose rather than numeric/structured data. Numeric tokens, currency symbols,
+// zero-dashes, dates, month names, and short financial scale headers are
+// counted as non-text.
 //
 // Two-step decision:
 //  1. If no cell qualifies as a sentence (>4 words with >70% non-numeric words),
@@ -52,7 +51,18 @@ var unitHeaderPhrases = []string{
 //     sentenceRatioThreshold, or if the fraction of text tokens exceeds
 //     textRatioThreshold.
 func IsMostlyText(csvTable string, sentenceRatioThreshold, textRatioThreshold float64) bool {
+	return IsMostlyTextWithDelimiter(csvTable, Comma, sentenceRatioThreshold, textRatioThreshold)
+}
+
+// IsMostlyTextWithDelimiter is like IsMostlyText but parses csvTable using
+// delimiter (defaulting to ','). Returns false if delimiter is invalid.
+func IsMostlyTextWithDelimiter(csvTable string, delimiter rune, sentenceRatioThreshold, textRatioThreshold float64) bool {
+	delimiter, err := resolveDelimiter(delimiter)
+	if err != nil {
+		return false
+	}
 	reader := csv.NewReader(strings.NewReader(csvTable))
+	reader.Comma = delimiter
 	reader.FieldsPerRecord = -1
 	reader.LazyQuotes = true
 	reader.ReuseRecord = true
@@ -60,6 +70,9 @@ func IsMostlyText(csvTable string, sentenceRatioThreshold, textRatioThreshold fl
 		for {
 			fields, err := reader.Read()
 			if errors.Is(err, io.EOF) {
+				return
+			}
+			if err != nil && !errors.Is(err, csv.ErrFieldCount) && !errors.Is(err, csv.ErrQuote) && !errors.Is(err, csv.ErrBareQuote) {
 				return
 			}
 			if len(fields) > 0 && !yield(fields) {
@@ -80,7 +93,7 @@ func classify(rows iter.Seq[[]string], sentenceRatioThreshold, textRatioThreshol
 		for _, field := range fields {
 			trimmed := strings.Trim(field, "\" ")
 			tokens := strings.Fields(trimmed)
-			cellIsUnitHeader := isUnitHeaderCell(trimmed)
+			cellIsUnitHeader := len(tokens) <= maxUnitHeaderTokens && isUnitHeaderCell(trimmed)
 
 			cellTokens := 0
 			cellWords := 0
@@ -132,13 +145,28 @@ func finite(s string) bool {
 	return err == nil && !math.IsInf(v, 0) && !math.IsNaN(v)
 }
 
+func isISODate(s string) bool {
+	if len(s) != 10 || s[4] != '-' || s[7] != '-' {
+		return false
+	}
+	for i := 0; i < 10; i++ {
+		if i == 4 || i == 7 {
+			continue
+		}
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func isNumericOrDateToken(s string, tokens []string, i int) bool {
-	trimmed := strings.Trim(s, "$,€£¥()—%\"'")
+	trimmed := strings.Trim(s, "$,€£¥()-–—−%\"'")
 	if trimmed == "" || finite(trimmed) {
 		return true
 	}
 	lower := strings.ToLower(strings.TrimFunc(s, unicode.IsPunct))
-	if isoDatePattern.MatchString(lower) {
+	if isISODate(lower) {
 		return true
 	}
 	if lower == "may" {

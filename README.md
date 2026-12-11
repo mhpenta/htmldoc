@@ -120,6 +120,10 @@ chunks := chunk.SourceMap(sm, chunk.Options{
 })
 ```
 
+### CSV utilities (`csvutil`)
+
+`github.com/mhpenta/htmldoc/csvutil` provides stdlib-only CSV formatting (`Format`, `Write`), parsing (`Parse`, `ParseWithDelimiter`), and prose-vs-data table classification (`IsMostlyText`, `IsMostlyTextWithDelimiter`, `IsMostlyTextRows`) aligned with `htmldoc`'s table output.
+
 `*Page` is safe for concurrent use and also provides `PlainText`, `Tables`, `Records`, and `SourceMap`. Set custom exclusions in `ParseOptions.Visibility` and byte caps in `ParseOptions.Limits`.
 
 ## Concurrency, timeouts, and limits
