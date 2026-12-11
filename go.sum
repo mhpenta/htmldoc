@@ -1,4 +1,6 @@
 github.com/andybalholm/cascadia v1.3.4 h1:vM2lgh0Vru9Vwyfm4cQqWP2HHMW0u0+2PAW7Q38Qufg=
 github.com/andybalholm/cascadia v1.3.4/go.mod h1:BLRmbRjpEtNKieZOCCvYj4RqN+KRA41GBe/5O+G93kM=
+github.com/sentencizer/sentencizer v0.3.0 h1:1sxtWoMQ2XQaRrOuAP1fWUcaftqLAdfRl/CzqvMqmjg=
+github.com/sentencizer/sentencizer v0.3.0/go.mod h1:JZlIS4U5SBHg2aFiweQrMjxSYiI0y5pxYzdktMI+xMk=
 golang.org/x/net v0.62.0 h1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=
 golang.org/x/net v0.62.0/go.mod h1:WgDCOTH8iwtB66T4/GfI94AHo/hhdb7Hah9NDseQfiI=

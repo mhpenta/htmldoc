@@ -1,10 +1,10 @@
 // Package chunk splits an htmldoc.SourceMap into byte-offset chunks that
-// preserve whole table rows and (with an optional SentenceSplitter) whole
-// sentences across inline markup.
+// preserve whole table rows and whole sentences across inline markup.
 //
-// Concatenating Chunk.Text across all returned chunks reproduces
-// SourceMap.Text verbatim, and Chunk.Start/Chunk.End are exact UTF-8 byte
-// offsets into SourceMap.Text.
+// Sentence boundaries default to github.com/sentencizer/sentencizer (English
+// by default, configurable via Options.Language). Concatenating Chunk.Text
+// across all returned chunks reproduces SourceMap.Text verbatim, and
+// Chunk.Start/Chunk.End are exact UTF-8 byte offsets into SourceMap.Text.
 package chunk
 
 import (
@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mhpenta/htmldoc"
+	"github.com/sentencizer/sentencizer"
 )
 
 // Span is a half-open UTF-8 byte range [Start, End) within a text block.
@@ -26,14 +27,19 @@ type Span struct {
 // as sentence boundaries while byte offsets remain identical.
 type SentenceSplitter func(text string) []Span
 
-// Options configures chunk sizing and optional sentence segmentation.
+// Options configures chunk sizing and sentence segmentation.
 type Options struct {
 	// TargetBytes is the minimum byte size before emitting a chunk at the next
 	// eligible sentence, block, or table-row boundary. A non-positive value
 	// emits the entire non-whitespace document as a single chunk.
 	TargetBytes int
-	// Splitter optionally provides sentence boundaries inside prose blocks.
-	// When nil, chunks split only at leaf block and table-row boundaries.
+	// Language selects the sentencizer language code used when Splitter is nil
+	// and BlockOnly is false. Defaults to "en".
+	Language string
+	// BlockOnly disables sentence segmentation and splits only at leaf block
+	// and table-row boundaries.
+	BlockOnly bool
+	// Splitter optionally overrides the default sentencizer sentence segmenter.
 	Splitter SentenceSplitter
 }
 
@@ -41,6 +47,21 @@ type Options struct {
 type Chunk struct {
 	Text       string
 	Start, End int
+}
+
+func defaultSplitter(language string) SentenceSplitter {
+	if language == "" {
+		language = "en"
+	}
+	segmenter := sentencizer.NewSegmenter(language)
+	return func(text string) []Span {
+		raw := segmenter.TextSpans(text)
+		spans := make([]Span, len(raw))
+		for i, s := range raw {
+			spans[i] = Span{Start: s.Start, End: s.End}
+		}
+		return spans
+	}
 }
 
 // FromHTML parses raw UTF-8 HTML with htmldoc, builds its SourceMap for scope,
@@ -57,15 +78,23 @@ func FromHTML(ctx context.Context, raw []byte, parseOpts *htmldoc.ParseOptions, 
 	return SourceMap(sm, opts), nil
 }
 
-// SourceMap splits sm into contiguous chunks preserving leaf prose boundaries
-// (or sentence boundaries when opts.Splitter is set) and whole table rows.
-// Returns nil when sm is nil or contains only whitespace.
+// SourceMap splits sm into contiguous chunks preserving sentence boundaries
+// (using sentencizer by default) and whole table rows. Returns nil when sm is
+// nil or contains only whitespace.
 func SourceMap(sm *htmldoc.SourceMap, opts Options) []Chunk {
 	if sm == nil || strings.TrimFunc(sm.Text, htmldoc.IsWhitespace) == "" {
 		return nil
 	}
 	if opts.TargetBytes <= 0 {
 		return []Chunk{{Text: sm.Text, Start: 0, End: len(sm.Text)}}
+	}
+
+	var splitter SentenceSplitter
+	if !opts.BlockOnly {
+		splitter = opts.Splitter
+		if splitter == nil {
+			splitter = defaultSplitter(opts.Language)
+		}
 	}
 
 	var chunks []Chunk
@@ -99,15 +128,15 @@ func SourceMap(sm *htmldoc.SourceMap, opts Options) []Chunk {
 		if !inTable && index+1 < len(sm.Blocks) && sm.Blocks[index+1].Parent == index {
 			continue
 		}
-		addSentenceBoundaries(opts.Splitter, sm.Text[cursor:block.Start], cursor, addBoundary)
+		addSentenceBoundaries(splitter, sm.Text[cursor:block.Start], cursor, addBoundary)
 		if inTable {
 			addBoundary(block.End)
 		} else {
-			addSentenceBoundaries(opts.Splitter, sm.Text[block.Start:block.End], block.Start, addBoundary)
+			addSentenceBoundaries(splitter, sm.Text[block.Start:block.End], block.Start, addBoundary)
 		}
 		cursor = block.End
 	}
-	addSentenceBoundaries(opts.Splitter, sm.Text[cursor:], cursor, addBoundary)
+	addSentenceBoundaries(splitter, sm.Text[cursor:], cursor, addBoundary)
 
 	if chunkStart < len(sm.Text) {
 		if len(chunks) > 0 && strings.TrimFunc(sm.Text[chunkStart:], htmldoc.IsWhitespace) == "" {

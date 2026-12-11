@@ -111,12 +111,11 @@ Or wrap an already-parsed `*htmldoc.SourceMap` with `anchor.New(sm)`.
 
 ### Structure-aware chunking (`chunk`)
 
-`github.com/mhpenta/htmldoc/chunk` splits a `SourceMap` into contiguous byte-offset chunks that preserve whole table rows (`<tr>`) and (with an optional `SentenceSplitter`) whole sentences across inline markup:
+`github.com/mhpenta/htmldoc/chunk` splits a `SourceMap` into contiguous byte-offset chunks that preserve whole table rows (`<tr>`) and whole sentences across inline markup (using `github.com/sentencizer/sentencizer` by default):
 
 ```go
 chunks := chunk.SourceMap(sm, chunk.Options{
-	TargetBytes: 1500,
-	Splitter:    mySentenceSplitter, // optional; nil splits at block boundaries
+	TargetBytes: 1500, // defaults to English sentence boundaries; set Language, BlockOnly, or Splitter to customize
 })
 ```
 

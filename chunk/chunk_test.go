@@ -2,38 +2,12 @@ package chunk_test
 
 import (
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mhpenta/htmldoc"
 	"github.com/mhpenta/htmldoc/chunk"
 )
-
-// simpleSentenceSplitter splits on ". " boundaries (ignoring "Inc. ") for
-// dependency-free unit tests.
-func simpleSentenceSplitter(text string) []chunk.Span {
-	var spans []chunk.Span
-	start := 0
-	for start < len(text) && text[start] == ' ' {
-		start++
-	}
-	for i := start; i < len(text); i++ {
-		if text[i] == '.' && (i+1 == len(text) || text[i+1] == ' ') {
-			if strings.HasSuffix(text[start:i+1], "Inc.") {
-				continue
-			}
-			spans = append(spans, chunk.Span{Start: start, End: i + 1})
-			start = i + 1
-			for start < len(text) && text[start] == ' ' {
-				start++
-			}
-			i = start - 1
-		}
-	}
-	if start < len(text) {
-		spans = append(spans, chunk.Span{Start: start, End: len(text)})
-	}
-	return spans
-}
 
 func rejoin(chunks []chunk.Chunk) string {
 	var b strings.Builder
@@ -50,7 +24,6 @@ func TestChunksKeepSentenceAcrossInlineMarkup(t *testing.T) {
 
 	chunks, err := chunk.FromHTML(t.Context(), raw, nil, htmldoc.ScopeBody(), chunk.Options{
 		TargetBytes: 700,
-		Splitter:    simpleSentenceSplitter,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +53,6 @@ func TestChunksPreserveTextOffsetsAndTableRows(t *testing.T) {
 	}
 	chunks := chunk.SourceMap(sm, chunk.Options{
 		TargetBytes: 20,
-		Splitter:    simpleSentenceSplitter,
 	})
 	if len(chunks) <= 3 {
 		t.Fatalf("expected >3 chunks, got %d", len(chunks))
@@ -119,20 +91,26 @@ func TestChunksPreserveTextOffsetsAndTableRows(t *testing.T) {
 	}
 }
 
-func TestChunksNilSplitterAndMalformedSpansFallback(t *testing.T) {
+func TestChunksBlockOnlyMalformedFallbackAndParallel(t *testing.T) {
 	raw := []byte(`<p>First paragraph. Second sentence.</p><p>Third paragraph.</p>`)
 	sm, err := htmldoc.ParseSourceMap(t.Context(), raw)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Nil splitter splits cleanly at block boundaries.
-	blockChunks := chunk.SourceMap(sm, chunk.Options{TargetBytes: 10})
+	// BlockOnly splits cleanly at block boundaries without sentence splitting.
+	blockChunks := chunk.SourceMap(sm, chunk.Options{TargetBytes: 10, BlockOnly: true})
 	if len(blockChunks) != 2 || rejoin(blockChunks) != sm.Text {
-		t.Fatalf("nil splitter chunks = %+v", blockChunks)
+		t.Fatalf("block-only chunks = %+v", blockChunks)
 	}
 
-	// Malformed splitter (incomplete coverage / mid-rune) falls back to block boundary.
+	// Default sentencizer splits inside the first paragraph at sentence boundaries.
+	sentChunks := chunk.SourceMap(sm, chunk.Options{TargetBytes: 10})
+	if len(sentChunks) != 3 || rejoin(sentChunks) != sm.Text {
+		t.Fatalf("sentence chunks = %+v", sentChunks)
+	}
+
+	// Malformed custom splitter falls back to block boundary.
 	badChunks := chunk.SourceMap(sm, chunk.Options{
 		TargetBytes: 10,
 		Splitter: func(text string) []chunk.Span {
@@ -156,4 +134,19 @@ func TestChunksNilSplitterAndMalformedSpansFallback(t *testing.T) {
 	if got := chunk.SourceMap(&htmldoc.SourceMap{Text: " \n\t\u00a0"}, chunk.Options{TargetBytes: 10}); got != nil {
 		t.Fatalf("whitespace SourceMap returned %+v", got)
 	}
+
+	// Concurrent safety under -race.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 20 {
+				got := chunk.SourceMap(sm, chunk.Options{TargetBytes: 10})
+				if len(got) != 3 || rejoin(got) != sm.Text {
+					t.Errorf("concurrent chunks = %+v", got)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
