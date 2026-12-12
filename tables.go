@@ -70,8 +70,14 @@ type tableSource struct {
 }
 
 func (q *extraction) plan() error {
-	q.claims = make(map[*html.Node]*tableSource)
-	q.containsClaim = make(map[*html.Node]bool)
+	nodes := q.Nodes
+	rootID := q.rootID
+	if rootID == 0 {
+		rootID = q.IDs[q.root]
+	}
+	if nodes[rootID].Hidden {
+		return q.ctx.Err()
+	}
 	grids := q.req.TableRules.DivGrids
 	for n := q.root.Parent; n != nil; n = n.Parent {
 		if tree.Is(n, "table") {
@@ -80,55 +86,89 @@ func (q *extraction) plan() error {
 		}
 	}
 	if grids {
-		q.Walk(q.ctx, q.root, func(n *html.Node) bool {
-			if n.Type != html.ElementNode || q.claims[n] != nil || n.Data == "table" {
-				return false
+		rootEnd := nodes[rootID].End
+		for i := rootID; i < rootEnd; {
+			if err := q.ctx.Err(); err != nil {
+				return err
+			}
+			v := nodes[i]
+			n := v.Node
+			if v.Hidden || n.Type != html.ElementNode || n.Data == "table" || q.claims[n] != nil {
+				i = v.End
+				continue
 			}
 			switch n.Data {
 			case "div", "section", "article", "main":
-				if !q.Info(n).HasTable {
-					q.detectGrid(n)
+				if !v.HasTable {
+					q.detectGrid(i)
 				}
 			}
-			return true
-		})
+			i++
+		}
+	}
+	if !nodes[rootID].HasTable && !q.hasDivGrids {
+		return q.ctx.Err()
 	}
 	// Enumerate after grid discovery. A run after an unclaimed sibling must
 	// follow any tables discovered inside that sibling.
-	var visit func(*html.Node, *tableSource)
-	visit = func(n *html.Node, parent *tableSource) {
-		if q.ctx.Err() != nil || q.Info(n).Hidden || n.Type != html.ElementNode {
+	var visit func(NodeID, *tableSource)
+	visit = func(id NodeID, parent *tableSource) {
+		if q.ctx.Err() != nil {
 			return
 		}
-		if s := q.claims[n]; s != nil {
-			if s.node == n {
-				q.sources = append(q.sources, s)
+		v := nodes[id]
+		if v.Hidden || v.Node.Type != html.ElementNode {
+			return
+		}
+		n := v.Node
+		if q.hasDivGrids && n.Data == "div" {
+			if s := q.claims[n]; s != nil {
+				if s.node == n {
+					q.sources = append(q.sources, s)
+				}
+				return
 			}
-			return
 		}
-		if tree.Is(n, "table") {
-			s := &tableSource{id: TableID{TableHTML, q.IDs[n]}, node: n}
+		if n.Data == "table" {
+			s := &tableSource{id: TableID{TableHTML, id}, node: n}
 			if parent != nil {
 				s.parent = parent.id
 				parent.nested = append(parent.nested, s)
 			}
+			if q.claims == nil {
+				q.claims = make(map[*html.Node]*tableSource)
+			}
 			q.claims[n] = s
 			q.sources = append(q.sources, s)
 			parent = s
+		} else if !v.HasTable && (!q.hasDivGrids || !q.containsClaim[n]) {
+			return
 		}
-		for c := range q.Elements(n) {
+		end := v.End
+		for c := id + 1; c < end; c = nodes[c].End {
+			cv := nodes[c]
+			if cv.Hidden || cv.Node.Type != html.ElementNode {
+				continue
+			}
+			if !cv.HasTable && (!q.hasDivGrids || !q.containsClaim[cv.Node] && q.claims[cv.Node] == nil) {
+				continue
+			}
 			visit(c, parent)
 		}
 	}
-	visit(q.root, nil)
+	visit(rootID, nil)
 	return q.ctx.Err()
 }
 
-func (q *extraction) detectGrid(container *html.Node) {
-	var direct []*html.Node
-	for n := range q.Elements(container) {
-		if tree.Is(n, "div") {
-			direct = append(direct, n)
+func (q *extraction) detectGrid(containerID NodeID) {
+	nodes := q.Nodes
+	container := nodes[containerID].Node
+	containerEnd := nodes[containerID].End
+	var direct []NodeID
+	for c := containerID + 1; c < containerEnd; c = nodes[c].End {
+		cv := nodes[c]
+		if !cv.Hidden && cv.Node.Type == html.ElementNode && cv.Node.Data == "div" {
+			direct = append(direct, c)
 		}
 	}
 	if len(direct) < 3 {
@@ -138,18 +178,18 @@ func (q *extraction) detectGrid(container *html.Node) {
 	for _, wrapped := range []bool{false, true} {
 		rows = nil
 		width := 0
-		for _, src := range direct {
+		for _, srcID := range direct {
 			if q.ctx.Err() != nil {
 				return
 			}
-			row := src
+			rowID := srcID
 			if wrapped {
-				row = q.soleDiv(src)
-				if row == nil {
+				rowID = q.soleDivID(srcID)
+				if rowID == 0 {
 					continue
 				}
 			}
-			cells, needsInteractive := q.gridCells(row, false)
+			cells, needsInteractive := q.gridCells(rowID, false)
 			if needsInteractive {
 				rows = nil
 				break
@@ -162,7 +202,7 @@ func (q *extraction) detectGrid(container *html.Node) {
 				break
 			}
 			width = len(cells)
-			rows = append(rows, gridRow{src, cells})
+			rows = append(rows, gridRow{nodes[srcID].Node, cells})
 		}
 		if len(rows) >= 3 {
 			break
@@ -170,13 +210,13 @@ func (q *extraction) detectGrid(container *html.Node) {
 	}
 	if len(rows) < 3 {
 		var byWidth [13][]gridRow
-		for _, src := range direct {
+		for _, srcID := range direct {
 			if q.ctx.Err() != nil {
 				return
 			}
-			cells, _ := q.gridCells(src, true)
+			cells, _ := q.gridCells(srcID, true)
 			if len(cells) >= 2 && len(cells) <= 12 {
-				byWidth[len(cells)] = append(byWidth[len(cells)], gridRow{src, cells})
+				byWidth[len(cells)] = append(byWidth[len(cells)], gridRow{nodes[srcID].Node, cells})
 			}
 		}
 		rows = nil
@@ -189,20 +229,32 @@ func (q *extraction) detectGrid(container *html.Node) {
 	if len(rows) < 3 {
 		return
 	}
+	if q.claims == nil {
+		q.claims = make(map[*html.Node]*tableSource)
+	}
+	if q.containsClaim == nil {
+		q.containsClaim = make(map[*html.Node]bool)
+	}
+	q.hasDivGrids = true
 	var first, run *tableSource
 	var firstElement *html.Node
 	runs := 0
 	i := 0
-	for n := range q.Children(container) {
+	for c := containerID + 1; c < containerEnd; c = nodes[c].End {
 		if i == len(rows) {
 			break
 		}
+		cv := nodes[c]
+		if cv.Hidden {
+			continue
+		}
+		n := cv.Node
 		if firstElement == nil && n.Type == html.ElementNode {
 			firstElement = n
 		}
 		if n == rows[i].source {
 			if run == nil {
-				run = &tableSource{id: TableID{TableDivGrid, q.IDs[n]}, node: n}
+				run = &tableSource{id: TableID{TableDivGrid, c}, node: n}
 				runs++
 				if first == nil {
 					first = run
@@ -225,34 +277,45 @@ func (q *extraction) detectGrid(container *html.Node) {
 		}
 	}
 }
-func (q *extraction) soleDiv(n *html.Node) *html.Node {
-	var found *html.Node
-	for c := range q.Children(n) {
-		if c.Type == html.CommentNode || c.Type == html.TextNode && strings.TrimSpace(c.Data) == "" {
+func (q *extraction) soleDivID(id NodeID) NodeID {
+	nodes := q.Nodes
+	end := nodes[id].End
+	var found NodeID
+	for c := id + 1; c < end; c = nodes[c].End {
+		cv := nodes[c]
+		if cv.Hidden {
 			continue
 		}
-		if found != nil || !tree.Is(c, "div") {
-			return nil
+		cn := cv.Node
+		if cn.Type == html.CommentNode || cn.Type == html.TextNode && strings.TrimSpace(cn.Data) == "" {
+			continue
+		}
+		if found != 0 || cn.Type != html.ElementNode || cn.Data != "div" {
+			return 0
 		}
 		found = c
 	}
 	return found
 }
-func (q *extraction) gridCells(row *html.Node, interactive bool) ([]gridCell, bool) {
+func (q *extraction) gridCells(rowID NodeID, interactive bool) ([]gridCell, bool) {
+	nodes := q.Nodes
+	end := nodes[rowID].End
 	var cells []gridCell
 	drawers := 0
-	for n := range q.Elements(row) {
+	for c := rowID + 1; c < end; c = nodes[c].End {
 		if q.ctx.Err() != nil {
 			return nil, false
 		}
-		if !tree.Is(n, "div") {
+		cv := nodes[c]
+		if cv.Hidden || cv.Node.Type != html.ElementNode || cv.Node.Data != "div" {
 			continue
 		}
-		size := q.TextLen(q.ctx, n)
+		n := cv.Node
+		size := q.TextLenID(q.ctx, c)
 		var fallback string
 		// A uniform grid keeps every column, including long descriptive ones.
 		// Drawer detection applies only once the uniform passes have failed.
-		if interactive && q.detail(n, size) {
+		if interactive && q.detailID(c, size) {
 			drawers++
 			if drawers > 1 {
 				return nil, true
@@ -266,12 +329,14 @@ func (q *extraction) gridCells(row *html.Node, interactive bool) ([]gridCell, bo
 			}
 			fallback = tree.Normalize(q.req.TableRules.CellTextFallback(q.ctx, q.Element(q.ctx, n)))
 			if fallback == "" {
-				for child := range q.Elements(n) {
+				cEnd := cv.End
+				for ch := c + 1; ch < cEnd; ch = nodes[ch].End {
 					if q.ctx.Err() != nil {
 						return nil, false
 					}
-					if tree.Is(child, "div") {
-						fallback = tree.Normalize(q.req.TableRules.CellTextFallback(q.ctx, q.Element(q.ctx, child)))
+					chv := nodes[ch]
+					if !chv.Hidden && chv.Node.Type == html.ElementNode && chv.Node.Data == "div" {
+						fallback = tree.Normalize(q.req.TableRules.CellTextFallback(q.ctx, q.Element(q.ctx, chv.Node)))
 						if fallback != "" {
 							break
 						}
@@ -285,28 +350,30 @@ func (q *extraction) gridCells(row *html.Node, interactive bool) ([]gridCell, bo
 	}
 	return cells, false
 }
-func (q *extraction) detail(n *html.Node, size int) bool {
+func (q *extraction) detailID(rootID NodeID, size int) bool {
+	nodes := q.Nodes
+	root := nodes[rootID].Node
 	blocks, divs := 0, 0
 	img, direct := false, false
-	q.Walk(q.ctx, n, func(c *html.Node) bool {
-		if c == n {
-			return true
+	for i, end := rootID+1, nodes[rootID].End; i < end; {
+		v := nodes[i]
+		if v.Hidden || v.Node.Type != html.ElementNode {
+			i = v.End
+			continue
 		}
-		if c.Type != html.ElementNode {
-			return false
-		}
+		c := v.Node
 		switch c.Data {
 		case "div":
 			divs++
-			direct = direct || c.Parent == n
+			direct = direct || c.Parent == root
 		case "img":
 			img = true
 			blocks++
 		case "p", "ol", "ul", "li", "section", "article":
 			blocks++
 		}
-		return true
-	})
+		i++
+	}
 	return blocks >= 3 && (size >= 40 || img) || divs >= 4 && direct && size >= 80
 }
 func (q *extraction) overLinks(s *tableSource) bool {
@@ -320,24 +387,31 @@ func (q *extraction) overLinks(s *tableSource) bool {
 	if limit < 0 {
 		return false
 	}
+	nodes := q.Nodes
 	links := 0
-	count := func(root *html.Node) {
-		q.Walk(q.ctx, root, func(n *html.Node) bool {
-			if links > limit || n != root && tree.Is(n, "table") {
-				return false
+	count := func(startID NodeID) {
+		end := nodes[startID].End
+		for i := startID; i < end && q.ctx.Err() == nil; {
+			v := nodes[i]
+			if v.Hidden || (i != startID && v.Node.Type == html.ElementNode && v.Node.Data == "table") {
+				i = v.End
+				continue
 			}
-			if tree.Is(n, "a") {
+			if v.Node.Type == html.ElementNode && v.Node.Data == "a" {
 				links++
+				if links > limit {
+					return
+				}
 			}
-			return true
-		})
+			i++
+		}
 	}
 	if s.grid == nil {
-		count(s.node)
+		count(s.id.NodeID)
 	} else {
 		for _, r := range s.grid {
 			for _, c := range r.cells {
-				count(c.node)
+				count(q.IDs[c.node])
 				if links > limit {
 					return true
 				}
@@ -345,9 +419,6 @@ func (q *extraction) overLinks(s *tableSource) bool {
 		}
 	}
 	return links > limit
-}
-func (q *extraction) hasTable(n *html.Node) bool {
-	return q.Info(n).HasTable || q.containsClaim[n] || q.claims[n] != nil
 }
 
 func (q *extraction) buildTables() ([]Table, error) {
@@ -442,10 +513,22 @@ type origin struct {
 	cell, row, group  *html.Node
 	text, scope       string
 	start, end, until int
+	blank             bool
 }
 type expandedRow struct {
 	values                []string
 	columnHeaders, onlyTD bool
+}
+
+// expandScratch reuses the fixed-width per-table column arrays across tables in
+// a single extraction so narrow tables do not repeatedly zero 24 KB of stack.
+type expandScratch struct {
+	labels        indentedLabels
+	edges         [maxWidth + 1]bool
+	valueStarts   [maxWidth + 1]bool
+	shortestEnd   [maxWidth + 1]int
+	measureStarts [maxWidth + 1]bool
+	dirtyWidth    int
 }
 
 // Financial statements may right-align the ends of their row-label cells but
@@ -523,7 +606,7 @@ func (q *extraction) expand(s *tableSource) ([][]string, int, error) {
 			for _, c := range r.cells {
 				value := c.fallback
 				if value == "" {
-					value = q.Text(q.ctx, c.node, tree.Heuristic)
+					value = q.TextIDBuf(q.ctx, q.IDs[c.node], tree.Heuristic, &q.textBuf)
 				}
 				if err := q.spend(s.id, 16+len(value), 1); err != nil {
 					return nil, 0, err
@@ -542,36 +625,63 @@ func (q *extraction) expand(s *tableSource) ([][]string, int, error) {
 		return rows, headers, err
 	}
 
-	var nodes []*html.Node
-	q.Walk(q.ctx, s.node, func(n *html.Node) bool {
-		if tree.Is(n, "tr") {
-			nodes = append(nodes, n)
-			return false
+	nodes := q.Nodes
+	sb := q.expandBuf
+	if sb == nil {
+		sb = &expandScratch{}
+		q.expandBuf = sb
+	} else if sb.dirtyWidth > 0 {
+		dw := sb.dirtyWidth
+		clear(sb.labels.besideValue[:min(dw, maxWidth)])
+		clear(sb.edges[:dw+1])
+		clear(sb.valueStarts[:dw+1])
+		clear(sb.shortestEnd[:dw+1])
+		clear(sb.measureStarts[:dw+1])
+		sb.dirtyWidth = 0
+	}
+	sb.labels.end = maxWidth
+
+	var rowIDs []NodeID
+	startID := s.id.NodeID
+	for i, end := startID+1, nodes[startID].End; i < end && q.ctx.Err() == nil; {
+		v := nodes[i]
+		if v.Hidden {
+			i = v.End
+			continue
 		}
-		return n == s.node || !tree.Is(n, "table")
-	})
+		if v.Node.Type == html.ElementNode {
+			if v.Node.Data == "tr" {
+				rowIDs = append(rowIDs, i)
+				i = v.End
+				continue
+			}
+			if v.Node.Data == "table" {
+				i = v.End
+				continue
+			}
+		}
+		i++
+	}
+
+	cleanFinancial := q.req.TableRules.Clean == CleanFinancial
 	cellText := tree.Cell
-	if q.req.TableRules.Clean == CleanFinancial {
+	if cleanFinancial {
 		cellText = tree.FinancialCell
 	}
 	var expanded []expandedRow
 	var layout cleanLayout
-	labels := indentedLabels{end: maxWidth}
-	var edges [maxWidth + 1]bool
-	var valueStarts [maxWidth + 1]bool
-	var shortestEnd [maxWidth + 1]int
-	var measureStarts [maxWidth + 1]bool
 	hasSpanCollision := false
 	var slots []*origin
 	var carried []*origin
 	width, groupEnd := 0, 0
-	for i, n := range nodes {
+	for i, rowID := range rowIDs {
 		if err := q.ctx.Err(); err != nil {
 			return nil, 0, err
 		}
+		n := nodes[rowID].Node
 		if i == groupEnd {
 			groupEnd++
-			for groupEnd < len(nodes) && nodes[groupEnd].Parent == n.Parent {
+			for groupEnd < len(rowIDs) && nodes[rowIDs[groupEnd]].Node.Parent == n.Parent {
 				groupEnd++
 			}
 		}
@@ -594,12 +704,41 @@ func (q *extraction) expand(s *tableSource) ([][]string, int, error) {
 			}
 		}
 		carried = alive
-		for c := range q.Elements(n) {
-			if !tree.Is(c, "td") && !tree.Is(c, "th") {
+		rowEnd := nodes[rowID].End
+		for c := rowID + 1; c < rowEnd; c = nodes[c].End {
+			cv := nodes[c]
+			if cv.Hidden || cv.Node.Type != html.ElementNode {
 				continue
 			}
-			colspan := spanValue(tree.Attr(c, "colspan"), 1000, 1)
-			rowspan := spanValue(tree.Attr(c, "rowspan"), min(65534, groupEnd-i), groupEnd-i)
+			cn := cv.Node
+			if cn.Data != "td" && cn.Data != "th" {
+				continue
+			}
+			var colspanStr, rowspanStr, scopeStr string
+			for _, a := range cn.Attr {
+				switch a.Key {
+				case "colspan":
+					if colspanStr == "" {
+						colspanStr = a.Val
+					}
+				case "rowspan":
+					if rowspanStr == "" {
+						rowspanStr = a.Val
+					}
+				case "scope":
+					if scopeStr == "" {
+						scopeStr = a.Val
+					}
+				}
+			}
+			colspan := 1
+			if colspanStr != "" {
+				colspan = spanValue(colspanStr, 1000, 1)
+			}
+			rowspan := 1
+			if rowspanStr != "" {
+				rowspan = spanValue(rowspanStr, min(65534, groupEnd-i), groupEnd-i)
+			}
 			for k := cursor; k < min(len(slots), cursor+colspan); k++ {
 				if slots[k] != nil {
 					// A colspan crossing a reserved rowspan must move as a unit.
@@ -611,16 +750,23 @@ func (q *extraction) expand(s *tableSource) ([][]string, int, error) {
 			if cursor+colspan > maxWidth {
 				return nil, 0, &TableLimitError{s.id, "width", maxWidth}
 			}
-			value := q.Text(q.ctx, c, cellText)
+			value := q.TextIDBuf(q.ctx, c, cellText, &q.textBuf)
 			if err := q.spend(s.id, 16+len(value), colspan); err != nil {
 				return nil, 0, err
 			}
-			o := &origin{c, n, n.Parent, value, strings.ToLower(strings.TrimSpace(tree.Attr(c, "scope"))), cursor, cursor + colspan, i + rowspan}
-			edges[o.start], edges[o.end] = true, true
-			if !blank(value) {
-				valueStarts[o.start] = true
-				if shortestEnd[o.start] == 0 || o.end < shortestEnd[o.start] {
-					shortestEnd[o.start] = o.end
+			if scopeStr != "" {
+				scopeStr = strings.ToLower(strings.TrimSpace(scopeStr))
+			}
+			isBlank := blank(value)
+			o := &origin{cn, n, n.Parent, value, scopeStr, cursor, cursor + colspan, i + rowspan, isBlank}
+			if o.end > sb.dirtyWidth {
+				sb.dirtyWidth = o.end
+			}
+			sb.edges[o.start], sb.edges[o.end] = true, true
+			if !isBlank {
+				sb.valueStarts[o.start] = true
+				if sb.shortestEnd[o.start] == 0 || o.end < sb.shortestEnd[o.start] {
+					sb.shortestEnd[o.start] = o.end
 				}
 			}
 			place(o)
@@ -658,7 +804,7 @@ func (q *extraction) expand(s *tableSource) ([][]string, int, error) {
 			if o.cell.Data != "td" {
 				row.onlyTD = false
 			}
-			if blank(o.text) {
+			if o.blank {
 				continue
 			}
 			if k == o.start && second == nil {
@@ -668,16 +814,13 @@ func (q *extraction) expand(s *tableSource) ([][]string, int, error) {
 					second = o
 				}
 			}
-			if !measureStarts[k] && k == o.start && o.end == k+1 && o != first && first != nil && numeric(o.text) {
-				measureStarts[k] = true
+			if !sb.measureStarts[k] && k == o.start && o.end == k+1 && o != first && first != nil && numeric(o.text) {
+				sb.measureStarts[k] = true
 			}
 			// Keep the source interval so the financial cleaner can distinguish
 			// one spanning cell from two independently authored equal values.
-			if k == o.start && o.end-o.start > 1 && q.req.TableRules.Clean == CleanFinancial {
-				if layout.spans == nil {
-					layout.spans = make(map[int][]*origin)
-				}
-				layout.spans[len(expanded)] = append(layout.spans[len(expanded)], o)
+			if k == o.start && o.end-o.start > 1 && cleanFinancial {
+				layout.add(len(expanded), o)
 			}
 			if row.values == nil {
 				row.values = make([]string, len(slots))
@@ -689,51 +832,56 @@ func (q *extraction) expand(s *tableSource) ([][]string, int, error) {
 		}
 		if row.values != nil {
 			row.columnHeaders = row.columnHeaders || tree.Is(n.Parent, "thead")
-			if q.req.TableRules.Clean == CleanFinancial {
-				labels.observe(first, second, row.columnHeaders)
+			if cleanFinancial {
+				sb.labels.observe(first, second, row.columnHeaders)
 			}
 			expanded = append(expanded, row)
 		}
 	}
+
 	var columns []int
 	// Keep one column per position where a visible value starts. This removes
 	// filing layout spacers while preserving separately authored equal values.
 	// A malformed crossing span keeps its original gaps and placement.
-	if !hasSpanCollision && q.req.TableRules.Clean == CleanFinancial {
-		labels.compact(valueStarts[:width])
+	keepEdges := &sb.edges
+	if !hasSpanCollision && cleanFinancial {
+		sb.labels.compact(sb.valueStarts[:width])
 		// A heading can start one slot before its measure. Drop that slot
 		// only if every cell starting there covers the adjacent, independently
 		// authored number. Walk backwards so the surviving slot is known.
 		next := width
 		for j := width - 1; j >= 0; j-- {
-			if valueStarts[j] {
-				if next == j+1 && shortestEnd[j] > next && measureStarts[next] {
-					valueStarts[j] = false
+			if sb.valueStarts[j] {
+				if next == j+1 && sb.shortestEnd[j] > next && sb.measureStarts[next] {
+					sb.valueStarts[j] = false
 				} else {
 					next = j
 				}
 			}
 		}
-		edges = valueStarts
+		keepEdges = &sb.valueStarts
 	}
 	for j := 0; j < width; j++ {
-		if edges[j] {
+		if keepEdges[j] {
 			columns = append(columns, j)
 		}
 	}
-	rows := make([][]string, 0, len(expanded))
+
+	numCols := len(columns)
+	rows := make([][]string, len(expanded))
+	backing := make([]string, len(expanded)*numCols)
 	headers := 0
 	for i, r := range expanded {
 		if err := q.ctx.Err(); err != nil {
 			return nil, 0, err
 		}
-		row := make([]string, len(columns))
+		row := backing[i*numCols : (i+1)*numCols : (i+1)*numCols]
 		for j, col := range columns {
 			if col < len(r.values) {
 				row[j] = r.values[col]
 			}
 		}
-		rows = append(rows, row)
+		rows[i] = row
 		if i == headers && r.columnHeaders {
 			headers++
 		}
@@ -784,10 +932,20 @@ func normalizeCell(s string) string {
 	return tree.Normalize(s)
 }
 func blank(s string) bool {
-	for _, r := range s {
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if b != ' ' && !(b >= '\t' && b <= '\r') {
+				return false
+			}
+			i++
+			continue
+		}
+		r, w := utf8.DecodeRuneInString(s[i:])
 		if r != '\u200b' && !unicode.IsSpace(r) {
 			return false
 		}
+		i += w
 	}
 	return true
 }
@@ -804,10 +962,20 @@ func numeric(s string) bool {
 	if s == "" {
 		return false
 	}
-	for _, r := range s {
-		if !unicode.IsDigit(r) && !strings.ContainsRune(".,()—-", r) {
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if (b < '0' || b > '9') && b != '.' && b != ',' && b != '(' && b != ')' && b != '-' {
+				return false
+			}
+			i++
+			continue
+		}
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if !unicode.IsDigit(r) && r != '—' {
 			return false
 		}
+		i += w
 	}
 	return true
 }
@@ -849,11 +1017,20 @@ const (
 // columns maps current columns back to expanded HTML coordinates.
 type cleanLayout struct {
 	columns []int
-	spans   map[int][]*origin
+	spans   [][]*origin // indexed by expanded row
+}
+
+func (l *cleanLayout) add(row int, o *origin) {
+	if row >= len(l.spans) {
+		grown := make([][]*origin, row+1)
+		copy(grown, l.spans)
+		l.spans = grown
+	}
+	l.spans[row] = append(l.spans[row], o)
 }
 
 func (l *cleanLayout) shared(row, col int, value string) bool {
-	if l == nil || len(l.columns) == 0 {
+	if l == nil || len(l.columns) == 0 || row >= len(l.spans) {
 		return false
 	}
 	left, right := l.columns[col-1], l.columns[col]
@@ -1064,13 +1241,16 @@ func collapse(ctx context.Context, rows [][]string, headers int) [][]string {
 
 // --- Labeling ---
 
-func (q *extraction) firstChild(n *html.Node, tag string) *html.Node {
-	for c := range q.Elements(n) {
-		if tree.Is(c, tag) {
+func (q *extraction) firstChildID(id NodeID, tag string) NodeID {
+	nodes := q.Nodes
+	end := nodes[id].End
+	for c := id + 1; c < end; c = nodes[c].End {
+		cv := nodes[c]
+		if !cv.Hidden && cv.Node.Type == html.ElementNode && cv.Node.Data == tag {
 			return c
 		}
 	}
-	return nil
+	return 0
 }
 func (q *extraction) byID(id string) *html.Node {
 	if q.ids == nil {
@@ -1094,8 +1274,8 @@ func (q *extraction) label(s *tableSource, rows [][]string) (string, error) {
 		label = tree.Normalize(f(q.ctx, q.Element(q.ctx, n), RowsView{rows}))
 	}
 	if label == "" {
-		if c := q.firstChild(n, "caption"); c != nil {
-			label = q.Text(q.ctx, c, tree.Label)
+		if c := q.firstChildID(s.id.NodeID, "caption"); c != 0 {
+			label = q.TextIDBuf(q.ctx, c, tree.Label, &q.textBuf)
 		}
 	}
 	if label == "" {
@@ -1105,8 +1285,8 @@ func (q *extraction) label(s *tableSource, rows [][]string) (string, error) {
 		label = q.ariaLabel(s.labelContainer)
 	}
 	if label == "" && n != q.root && tree.Is(n.Parent, "figure") {
-		if c := q.firstChild(n.Parent, "figcaption"); c != nil {
-			label = q.Text(q.ctx, c, tree.Label)
+		if c := q.firstChildID(q.IDs[n.Parent], "figcaption"); c != 0 {
+			label = q.TextIDBuf(q.ctx, c, tree.Label, &q.textBuf)
 		}
 	}
 	if label == "" {
@@ -1127,20 +1307,39 @@ func (q *extraction) label(s *tableSource, rows [][]string) (string, error) {
 	return label, q.charge("table label", len(label))
 }
 func (q *extraction) ariaLabel(n *html.Node) string {
-	var parts []string
-	for id := range strings.FieldsSeq(tree.Attr(n, "aria-labelledby")) {
-		if c := q.byID(id); c != nil {
-			if v := q.Text(q.ctx, c, tree.Label); v != "" {
-				parts = append(parts, v)
+	var labelledBy, ariaLabel string
+	for _, a := range n.Attr {
+		switch a.Key {
+		case "aria-labelledby":
+			if labelledBy == "" {
+				labelledBy = a.Val
+			}
+		case "aria-label":
+			if ariaLabel == "" {
+				ariaLabel = a.Val
 			}
 		}
 	}
-	if len(parts) > 0 {
-		return strings.Join(parts, " ")
+	if labelledBy != "" {
+		var parts []string
+		for id := range strings.FieldsSeq(labelledBy) {
+			if c := q.byID(id); c != nil {
+				if v := q.TextIDBuf(q.ctx, q.IDs[c], tree.Label, &q.textBuf); v != "" {
+					parts = append(parts, v)
+				}
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, " ")
+		}
 	}
-	return tree.Normalize(tree.Attr(n, "aria-label"))
+	if ariaLabel == "" {
+		return ""
+	}
+	return tree.Normalize(ariaLabel)
 }
 func (q *extraction) preceding(n *html.Node) string {
+	nodes := q.Nodes
 	var parts []string
 	size := 0
 outer:
@@ -1149,16 +1348,21 @@ outer:
 			if q.ctx.Err() != nil {
 				break outer
 			}
-			if c.Type != html.ElementNode || q.Info(c).Hidden {
+			if c.Type != html.ElementNode {
+				continue
+			}
+			cID := q.IDs[c]
+			cv := nodes[cID]
+			if cv.Hidden {
 				continue
 			}
 			if c.Data == "svg" || c.Data == "nav" || c.Data == "aside" {
 				continue
 			}
-			if q.hasTable(c) {
+			if cv.HasTable || q.containsClaim[c] || q.claims[c] != nil {
 				break outer
 			}
-			v := q.Text(q.ctx, c, tree.Label)
+			v := q.TextIDBuf(q.ctx, cID, tree.Label, &q.textBuf)
 			if v == "" {
 				continue
 			}
@@ -1170,9 +1374,14 @@ outer:
 			heading := blockKind(c.Data) == BlockHeading
 			if !heading {
 				count := 0
-				for child := range q.Elements(c) {
+				cEnd := cv.End
+				for ch := cID + 1; ch < cEnd; ch = nodes[ch].End {
+					chv := nodes[ch]
+					if chv.Hidden || chv.Node.Type != html.ElementNode {
+						continue
+					}
 					count++
-					heading = blockKind(child.Data) == BlockHeading
+					heading = blockKind(chv.Node.Data) == BlockHeading
 					if count > 1 {
 						heading = false
 						break
@@ -1201,6 +1410,19 @@ func (q *extraction) encode(s *tableSource, rows [][]string, t *Table, full, inl
 	}
 	w := payload{q: q, output: output}
 	delim := q.req.TableRules.Delimiter
+	limitRows := rows
+	if !full && !inline {
+		limitRows = rows[:preview]
+	}
+	est := 0
+	for _, row := range limitRows {
+		for _, cell := range row {
+			est += len(cell) + 1
+		}
+	}
+	if rem := q.limits.MaxOutputBytes - q.output; est > 0 && rem > 0 {
+		w.b.Grow(int(min(int64(est), rem)))
+	}
 	if preview > 0 {
 		more := (full || inline) && preview < len(rows)
 		if err := csvutil.Write(&w, rows[:preview], delim, false, full || more); err != nil {

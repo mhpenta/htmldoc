@@ -104,91 +104,149 @@ func (m *SourceMap) NodeRanges(start, end int) ([]NodeRange, error) {
 func IsWhitespace(r rune) bool {
 	return r >= '\t' && r <= '\r' || r == ' ' || r == 0xa0 || r == 0x1680 || r >= 0x2000 && r <= 0x200a || r == 0x2028 || r == 0x2029 || r == 0x202f || r == 0x205f || r == 0x3000 || r == 0xfeff
 }
+func isAllWhitespace(s string) bool {
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if b == ' ' || (b >= '\t' && b <= '\r') {
+				i++
+				continue
+			}
+			return false
+		}
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if !IsWhitespace(r) {
+			return false
+		}
+		i += w
+	}
+	return true
+}
+
 func needsLF(s string) bool {
 	if s == "" {
 		return false
 	}
+	b := s[len(s)-1]
+	if b < utf8.RuneSelf {
+		return !(b == ' ' || (b >= '\t' && b <= '\r'))
+	}
 	r, _ := utf8.DecodeLastRuneInString(s)
 	return !IsWhitespace(r)
 }
-func (q *extraction) omitWhitespace(n *html.Node) bool {
-	if strings.TrimFunc(n.Data, IsWhitespace) != "" {
+
+func omitWhitespaceID(nodes []tree.Info, id, parentEnd NodeID, prevStructural bool) bool {
+	if !isAllWhitespace(nodes[id].Node.Data) {
 		return false
 	}
-	prev, next := n.PrevSibling, n.NextSibling
-	for prev != nil && (q.Info(prev).Hidden || prev.Type == html.CommentNode) {
-		prev = prev.PrevSibling
+	if prevStructural {
+		return true
 	}
-	for next != nil && (q.Info(next).Hidden || next.Type == html.CommentNode) {
-		next = next.NextSibling
+	for next := nodes[id].End; next < parentEnd; next = nodes[next].End {
+		v := nodes[next]
+		if v.Hidden || v.Node.Type == html.CommentNode {
+			continue
+		}
+		return v.IsStructural
 	}
-	return tree.Structural(prev) || tree.Structural(next)
+	return false
 }
 
 func (q *extraction) sourceMap() (*SourceMap, error) {
+	if err := q.ctx.Err(); err != nil {
+		return nil, err
+	}
+	nodes := q.Nodes
+	rootID := q.rootID
+	if rootID == 0 {
+		rootID = q.IDs[q.root]
+	}
 	d := &SourceMap{Version: ExtractionVersion, Blocks: []Block{}, Spans: []Span{}}
+	if nodes[rootID].Hidden {
+		return d, nil
+	}
+	if hint := min(int(nodes[rootID].End-rootID)/4, 1024); hint > 0 {
+		d.Blocks = make([]Block, 0, hint)
+		d.Spans = make([]Span, 0, hint)
+	}
 	realSpans := 0
 	var b strings.Builder
+	needLF := false
 	appendSpan := func(s string, id NodeID) error {
 		if err := q.charge("source", len(s)); err != nil {
 			return err
 		}
-		d.Spans = append(d.Spans, Span{b.Len(), b.Len() + len(s), id})
+		start := b.Len()
+		d.Spans = append(d.Spans, Span{start, start + len(s), id})
 		b.WriteString(s)
 		if id != 0 {
 			realSpans++
+			if s != "" {
+				needLF = needsLF(s)
+			}
+		} else {
+			needLF = false
 		}
 		return nil
 	}
 	boundary := func() error {
-		if needsLF(b.String()) {
+		if needLF {
 			return appendSpan("\n", 0)
 		}
 		return nil
 	}
-	var walk func(*html.Node, int) error
-	walk = func(n *html.Node, parent int) error {
+	var walk func(NodeID, int, NodeID, bool) error
+	walk = func(id NodeID, parent int, parentEnd NodeID, prevStructural bool) error {
 		if err := q.ctx.Err(); err != nil {
 			return err
 		}
-		if q.Info(n).Hidden {
+		v := nodes[id]
+		if v.Hidden {
 			return nil
 		}
+		n := v.Node
 		if n.Type == html.TextNode {
-			if q.omitWhitespace(n) {
+			if omitWhitespaceID(nodes, id, parentEnd, prevStructural) {
 				return nil
 			}
-			return appendSpan(n.Data, q.IDs[n])
+			return appendSpan(n.Data, id)
 		}
 		if n.Type != html.ElementNode {
 			return nil
 		}
-		structural := tree.Structural(n)
-		if structural {
+		if v.IsStructural {
 			if err := boundary(); err != nil {
 				return err
 			}
 		}
-		block := tree.Blocks[n.Data]
-		if block {
+		if v.IsBlock {
 			i := len(d.Blocks)
-			d.Blocks = append(d.Blocks, Block{i, parent, blockKind(n.Data), b.Len(), b.Len(), q.IDs[n], n.Data})
+			d.Blocks = append(d.Blocks, Block{i, parent, blockKind(n.Data), b.Len(), b.Len(), id, n.Data})
 			parent = i
 		}
-		for c := range q.Children(n) {
-			if err := walk(c, parent); err != nil {
+		// Track the last visible non-comment sibling to match omitWhitespace without map lookups.
+		childPrevStructural := false
+		for c := id + 1; c < v.End; c = nodes[c].End {
+			cv := nodes[c]
+			if cv.Hidden {
+				continue
+			}
+			if err := walk(c, parent, v.End, childPrevStructural); err != nil {
 				return err
 			}
+			if cv.Node.Type != html.CommentNode {
+				childPrevStructural = cv.IsStructural
+			}
 		}
-		if block {
+		if v.IsBlock {
 			d.Blocks[parent].End = b.Len()
 		}
-		if structural {
+		if v.IsStructural {
 			return boundary()
 		}
 		return nil
 	}
-	if err := walk(q.root, -1); err != nil {
+	if err := walk(rootID, -1, nodes[rootID].End, false); err != nil {
 		return nil, err
 	}
 	d.Text = b.String()

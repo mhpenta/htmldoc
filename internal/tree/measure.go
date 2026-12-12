@@ -2,7 +2,6 @@ package tree
 
 import (
 	"context"
-	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -34,14 +33,46 @@ func measureText(s string) textMeasure {
 	if s == "" {
 		return textMeasure{}
 	}
-	first, _ := utf8.DecodeRuneInString(s)
-	last, _ := utf8.DecodeLastRuneInString(s)
-	m := textMeasure{leading: unicode.IsSpace(first), trailing: unicode.IsSpace(last)}
-	for word := range strings.FieldsSeq(s) {
-		if m.size > 0 {
+	var m textMeasure
+	i := 0
+	for i < len(s) {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if isASCIISpace(b) {
+				if i == 0 {
+					m.leading = true
+				}
+				m.trailing = true
+				i++
+				continue
+			}
+			if m.size > 0 && m.trailing {
+				m.size++
+			}
+			m.trailing = false
+			start := i
+			i++
+			for i < len(s) && s[i] > ' ' && s[i] < utf8.RuneSelf {
+				i++
+			}
+			m.size += i - start
+			continue
+		}
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if unicode.IsSpace(r) {
+			if i == 0 {
+				m.leading = true
+			}
+			m.trailing = true
+			i += w
+			continue
+		}
+		if m.size > 0 && m.trailing {
 			m.size++
 		}
-		m.size += len(word)
+		m.trailing = false
+		m.size += w
+		i += w
 	}
 	return m
 }
@@ -49,14 +80,20 @@ func measureText(s string) textMeasure {
 // TextLengths measures a visible subtree in one postorder pass. Results are
 // indexed relative to the root's preorder ID, including holes for exclusions.
 func (t *Tree) TextLengths(ctx context.Context, root *html.Node) ([]int, error) {
-	first := t.IDs[root]
-	sizes := make([]int, t.Nodes[first].End-first)
+	return t.TextLengthsID(ctx, t.IDs[root])
+}
+
+func (t *Tree) TextLengthsID(ctx context.Context, first ID) ([]int, error) {
+	nodes := t.Nodes
+	sizes := make([]int, nodes[first].End-first)
 	space := textMeasure{leading: true, trailing: true}
-	var visit func(*html.Node) textMeasure
-	visit = func(n *html.Node) textMeasure {
+	var visit func(ID) textMeasure
+	visit = func(id ID) textMeasure {
 		if ctx.Err() != nil {
 			return textMeasure{}
 		}
+		v := nodes[id]
+		n := v.Node
 		var m textMeasure
 		switch n.Type {
 		case html.TextNode:
@@ -66,25 +103,28 @@ func (t *Tree) TextLengths(ctx context.Context, root *html.Node) ([]int, error) 
 				m = space
 				break
 			}
-			block := Blocks[n.Data]
+			block := v.IsBlock
 			if block {
 				m = space
 			}
-			for c := range t.Children(n) {
-				if ctx.Err() != nil {
-					return textMeasure{}
+			end := v.End
+			for c := id + 1; c < end; c = nodes[c].End {
+				if !nodes[c].Hidden {
+					m.append(visit(c))
+					if ctx.Err() != nil {
+						return textMeasure{}
+					}
 				}
-				m.append(visit(c))
 			}
 			if block {
 				m.append(space)
 			}
 		}
-		sizes[t.IDs[n]-first] = m.size
+		sizes[id-first] = m.size
 		return m
 	}
-	if !t.Nodes[first].Hidden {
-		visit(root)
+	if !nodes[first].Hidden {
+		visit(first)
 	}
 	return sizes, ctx.Err()
 }

@@ -78,23 +78,40 @@ func FromHTML(ctx context.Context, raw []byte, parseOpts *htmldoc.ParseOptions, 
 	return SourceMap(sm, opts), nil
 }
 
+func isAllWhitespace(s string) bool {
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if b == ' ' || (b >= '\t' && b <= '\r') {
+				i++
+				continue
+			}
+			return false
+		}
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if !htmldoc.IsWhitespace(r) {
+			return false
+		}
+		i += w
+	}
+	return true
+}
+
 // SourceMap splits sm into contiguous chunks preserving sentence boundaries
 // (using sentencizer by default) and whole table rows. Returns nil when sm is
 // nil or contains only whitespace.
 func SourceMap(sm *htmldoc.SourceMap, opts Options) []Chunk {
-	if sm == nil || strings.TrimFunc(sm.Text, htmldoc.IsWhitespace) == "" {
+	if sm == nil || isAllWhitespace(sm.Text) {
 		return nil
 	}
 	if opts.TargetBytes <= 0 {
 		return []Chunk{{Text: sm.Text, Start: 0, End: len(sm.Text)}}
 	}
 
-	var splitter SentenceSplitter
-	if !opts.BlockOnly {
-		splitter = opts.Splitter
-		if splitter == nil {
-			splitter = defaultSplitter(opts.Language)
-		}
+	useDefault := !opts.BlockOnly && opts.Splitter == nil
+	splitter := opts.Splitter
+	if opts.BlockOnly {
+		splitter = nil
 	}
 
 	var chunks []Chunk
@@ -108,6 +125,17 @@ func SourceMap(sm *htmldoc.SourceMap, opts Options) []Chunk {
 			})
 			chunkStart = end
 		}
+	}
+	splitBlock := func(block string, offset int) {
+		// Built-in sentencizer spans always satisfy span.End <= len(block), so
+		// blocks ending before chunkStart+TargetBytes can never trigger a split.
+		if useDefault && offset+len(block)-chunkStart < opts.TargetBytes {
+			return
+		}
+		if useDefault && splitter == nil {
+			splitter = defaultSplitter(opts.Language)
+		}
+		addSentenceBoundaries(splitter, block, offset, addBoundary)
 	}
 
 	// Process leaf prose blocks and whole table rows in source order. Text
@@ -128,18 +156,18 @@ func SourceMap(sm *htmldoc.SourceMap, opts Options) []Chunk {
 		if !inTable && index+1 < len(sm.Blocks) && sm.Blocks[index+1].Parent == index {
 			continue
 		}
-		addSentenceBoundaries(splitter, sm.Text[cursor:block.Start], cursor, addBoundary)
+		splitBlock(sm.Text[cursor:block.Start], cursor)
 		if inTable {
 			addBoundary(block.End)
 		} else {
-			addSentenceBoundaries(splitter, sm.Text[block.Start:block.End], block.Start, addBoundary)
+			splitBlock(sm.Text[block.Start:block.End], block.Start)
 		}
 		cursor = block.End
 	}
-	addSentenceBoundaries(splitter, sm.Text[cursor:], cursor, addBoundary)
+	splitBlock(sm.Text[cursor:], cursor)
 
 	if chunkStart < len(sm.Text) {
-		if len(chunks) > 0 && strings.TrimFunc(sm.Text[chunkStart:], htmldoc.IsWhitespace) == "" {
+		if len(chunks) > 0 && isAllWhitespace(sm.Text[chunkStart:]) {
 			last := len(chunks) - 1
 			start := chunks[last].Start
 			chunks[last] = Chunk{
@@ -161,7 +189,7 @@ func SourceMap(sm *htmldoc.SourceMap, opts Options) []Chunk {
 var lineWhitespace = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ")
 
 func addSentenceBoundaries(splitter SentenceSplitter, block string, offset int, add func(int)) {
-	if strings.TrimFunc(block, htmldoc.IsWhitespace) == "" {
+	if isAllWhitespace(block) {
 		return
 	}
 	if splitter == nil {
@@ -170,19 +198,22 @@ func addSentenceBoundaries(splitter SentenceSplitter, block string, offset int, 
 	}
 	// Source line wraps are not sentence boundaries. Use same-width spaces for
 	// detection and slice the original extracted text when writing chunks.
-	text := lineWhitespace.Replace(block)
+	text := block
+	if strings.ContainsAny(block, "\r\n\t") {
+		text = lineWhitespace.Replace(block)
+	}
 	spans := splitter(text)
 	previous := 0
 	for _, span := range spans {
 		if span.Start < previous || span.End <= span.Start || span.End > len(text) ||
 			!utf8.RuneStart(text[span.Start]) || (span.End < len(text) && !utf8.RuneStart(text[span.End])) ||
-			strings.TrimFunc(text[previous:span.Start], htmldoc.IsWhitespace) != "" {
+			!isAllWhitespace(text[previous:span.Start]) {
 			add(offset + len(block))
 			return
 		}
 		previous = span.End
 	}
-	if strings.TrimFunc(text[previous:], htmldoc.IsWhitespace) != "" {
+	if !isAllWhitespace(text[previous:]) {
 		// Keep the entire block if the splitter failed to cover trailing text.
 		add(offset + len(block))
 		return

@@ -13,13 +13,13 @@ import (
 // at either edge, while generated CSV is appended verbatim at a block boundary.
 type proseWriter struct {
 	out                                            payload
-	pending                                        strings.Builder
+	pending                                        []byte
 	horizontal, lineOpen, afterCSV, boundaryNeeded bool
 	lineStart                                      int
 }
 
 func (w *proseWriter) lineBreak() {
-	w.pending.Reset()
+	w.pending = w.pending[:0]
 	w.horizontal = false
 	w.lineOpen = false
 }
@@ -27,7 +27,7 @@ func (w *proseWriter) startLine() error {
 	if w.lineOpen {
 		return nil
 	}
-	joined := !w.afterCSV && bullet(w.out.b.String()[w.lineStart:])
+	joined := !w.afterCSV && w.out.b.Len()-w.lineStart <= 3 && bullet(w.out.b.String()[w.lineStart:])
 	if w.out.b.Len() > 0 {
 		sep := byte('\n')
 		if joined {
@@ -45,42 +45,81 @@ func (w *proseWriter) startLine() error {
 	return nil
 }
 func (w *proseWriter) text(s string) error {
-	if s != "" {
-		w.boundaryNeeded = needsLF(s)
+	if s == "" {
+		return nil
 	}
+	if err := w.out.q.ctx.Err(); err != nil {
+		return err
+	}
+	w.boundaryNeeded = needsLF(s)
 	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			switch b {
+			case '\r', '\n':
+				w.lineBreak()
+				i++
+			case ' ', '\t':
+				if w.lineOpen && !w.horizontal {
+					w.pending = append(w.pending, ' ')
+				}
+				w.horizontal = true
+				i++
+			case '\v', '\f':
+				if w.lineOpen {
+					w.pending = append(w.pending, b)
+				}
+				w.horizontal = false
+				i++
+			default:
+				if err := w.startLine(); err != nil {
+					return err
+				}
+				if len(w.pending) > 0 {
+					if _, err := w.out.Write(w.pending); err != nil {
+						return err
+					}
+					w.pending = w.pending[:0]
+				}
+				w.horizontal = false
+				start := i
+				for i++; i < len(s) && s[i] > 32 && s[i] < 127; i++ {
+				}
+				if _, err := w.out.WriteString(s[start:i]); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if err := w.out.q.ctx.Err(); err != nil {
 			return err
 		}
 		r, n := utf8.DecodeRuneInString(s[i:])
 		i += n
 		switch {
-		case r == '\r' || r == '\n':
-			w.lineBreak()
 		case r == '\u2009':
 			continue
-		case r == '\t' || unicode.Is(unicode.Zs, r):
+		case unicode.Is(unicode.Zs, r):
 			if w.lineOpen && !w.horizontal {
-				w.pending.WriteByte(' ')
+				w.pending = append(w.pending, ' ')
 			}
 			w.horizontal = true
 		case unicode.IsSpace(r):
 			if w.lineOpen {
-				w.pending.WriteRune(r)
+				w.pending = utf8.AppendRune(w.pending, r)
 			}
 			w.horizontal = false
 		default:
 			if err := w.startLine(); err != nil {
 				return err
 			}
-			if w.pending.Len() > 0 {
-				if _, err := w.out.WriteString(w.pending.String()); err != nil {
+			if len(w.pending) > 0 {
+				if _, err := w.out.Write(w.pending); err != nil {
 					return err
 				}
-				w.pending.Reset()
+				w.pending = w.pending[:0]
 			}
 			w.horizontal = false
-			// Most prose consists of contiguous ASCII words.
 			start := i - n
 			for i < len(s) && s[i] > 32 && s[i] < 127 {
 				i++
@@ -120,17 +159,25 @@ func bullet(s string) bool {
 }
 
 func (q *extraction) plaintext() (string, error) {
+	nodes := q.Nodes
+	rootID := q.rootID
+	if rootID == 0 {
+		rootID = q.IDs[q.root]
+	}
 	w := proseWriter{out: payload{q: q, output: "text"}}
-	var walk func(*html.Node, bool) error
-	walk = func(n *html.Node, inCaption bool) error {
+	checkClaims := !q.req.Text.TablesAsProse && len(q.claims) > 0
+	var walk func(NodeID, bool, NodeID, bool) error
+	walk = func(id NodeID, inCaption bool, parentEnd NodeID, prevStructural bool) error {
 		if err := q.ctx.Err(); err != nil {
 			return err
 		}
-		if q.Info(n).Hidden {
+		v := nodes[id]
+		if v.Hidden {
 			return nil
 		}
+		n := v.Node
 		if n.Type == html.TextNode {
-			if q.omitWhitespace(n) {
+			if omitWhitespaceID(nodes, id, parentEnd, prevStructural) {
 				return nil
 			}
 			return w.text(n.Data)
@@ -138,18 +185,19 @@ func (q *extraction) plaintext() (string, error) {
 		if n.Type != html.ElementNode {
 			return nil
 		}
-		if inCaption && tree.Is(n, "table") {
+		if inCaption && n.Data == "table" {
 			return nil
 		}
-		if !q.req.Text.TablesAsProse {
+		if checkClaims && (n.Data == "table" || q.hasDivGrids && n.Data == "div") {
 			if s := q.claims[n]; s != nil && s.converted {
 				if s.node != n {
 					return nil
 				}
 				if s.grid == nil {
-					for c := range q.Elements(n) {
-						if tree.Is(c, "caption") {
-							if err := walk(c, true); err != nil {
+					for c := id + 1; c < v.End; c = nodes[c].End {
+						cv := nodes[c]
+						if !cv.Hidden && cv.Node.Type == html.ElementNode && cv.Node.Data == "caption" {
+							if err := walk(c, true, v.End, false); err != nil {
 								return err
 							}
 						}
@@ -159,14 +207,14 @@ func (q *extraction) plaintext() (string, error) {
 					return err
 				}
 				for _, nested := range s.nested {
-					if err := walk(nested.node, false); err != nil {
+					if err := walk(nested.id.NodeID, false, nodes[nested.id.NodeID].End, false); err != nil {
 						return err
 					}
 				}
 				return nil
 			}
 		}
-		if tree.Is(n, "img") && q.req.Text.ImagesAsMarkdown {
+		if q.req.Text.ImagesAsMarkdown && n.Data == "img" {
 			if src, exists := q.Element(q.ctx, n).Attr("src"); exists {
 				// An image renders as its own block.
 				w.boundary()
@@ -184,20 +232,29 @@ func (q *extraction) plaintext() (string, error) {
 				return w.text(")")
 			}
 		}
-		if tree.Structural(n) {
+		if v.IsStructural {
 			w.boundary()
 		}
-		for c := range q.Children(n) {
-			if err := walk(c, inCaption); err != nil {
+		// Track the last visible non-comment sibling to match omitWhitespace without map lookups.
+		childPrevStructural := false
+		for c := id + 1; c < v.End; c = nodes[c].End {
+			cv := nodes[c]
+			if cv.Hidden {
+				continue
+			}
+			if err := walk(c, inCaption, v.End, childPrevStructural); err != nil {
 				return err
 			}
+			if cv.Node.Type != html.CommentNode {
+				childPrevStructural = cv.IsStructural
+			}
 		}
-		if tree.Structural(n) {
+		if v.IsStructural {
 			w.boundary()
 		}
 		return nil
 	}
-	if err := walk(q.root, false); err != nil {
+	if err := walk(rootID, false, nodes[rootID].End, false); err != nil {
 		return "", err
 	}
 	return w.out.b.String(), nil

@@ -65,13 +65,55 @@ func (p *Page) Extract(ctx context.Context, req Request) (Result, error) {
 	return p.extract(ctx, req, sel)
 }
 
-var mainPattern = cascadia.MustCompile("div.content,div.main-content,div.article,div.post,div.entry-content,div#content,div#main-content,div#main,div.post-content,section.content")
+func isMainPattern(n *html.Node) bool {
+	if n.Data == "section" {
+		for _, a := range n.Attr {
+			if a.Key == "class" {
+				for tok := range tree.ClassTokens(a.Val) {
+					if tok == "content" {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	if n.Data != "div" {
+		return false
+	}
+	for _, a := range n.Attr {
+		switch a.Key {
+		case "id":
+			switch a.Val {
+			case "content", "main-content", "main":
+				return true
+			}
+		case "class":
+			for tok := range tree.ClassTokens(a.Val) {
+				switch tok {
+				case "content", "main-content", "article", "post", "entry-content", "post-content":
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func hasChromeKeyword(s string) bool {
+	if s == "" {
+		return false
+	}
+	lower := strings.ToLower(s)
+	return strings.Contains(lower, "nav") || strings.Contains(lower, "header") || strings.Contains(lower, "footer") || strings.Contains(lower, "sidebar") || strings.Contains(lower, "menu")
+}
 
 func (p *Page) resolve(ctx context.Context, s Scope, sel cascadia.Selector) (*html.Node, error) {
 	t := p.dom
+	nodes := t.Nodes
 	body := t.Body
 	if sel != nil {
-		for _, v := range t.Nodes[1:] {
+		for _, v := range nodes[1:] {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -87,47 +129,68 @@ func (p *Page) resolve(ctx context.Context, s Scope, sel cascadia.Selector) (*ht
 	if s.mode != "main" {
 		return body, nil
 	}
+	bodyID := t.IDs[body]
+	bodyEnd := nodes[bodyID].End
 	var explicit [3]*html.Node
-	t.Walk(ctx, body, func(n *html.Node) bool {
-		if n.Type != html.ElementNode {
-			return false
+	for i := bodyID; i < bodyEnd; {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		if n.Data == "main" && explicit[0] == nil {
-			explicit[0] = n
+		v := nodes[i]
+		n := v.Node
+		if v.Hidden || n.Type != html.ElementNode {
+			i = v.End
+			continue
+		}
+		if n.Data == "main" {
+			return n, nil
 		}
 		if n.Data == "article" && explicit[1] == nil {
 			explicit[1] = n
 		}
-		if tree.Attr(n, "role") == "main" && explicit[2] == nil {
+		if explicit[2] == nil && tree.Attr(n, "role") == "main" {
 			explicit[2] = n
 		}
-		return true
-	})
+		i++
+	}
 	for _, n := range explicit {
 		if n != nil {
 			return n, nil
 		}
 	}
-	best, size := body, 0
-	consider := func(n *html.Node) {
-		if v := t.TextLen(ctx, n); v > size || v == size && v > 0 && t.IDs[n] < t.IDs[best] {
-			best, size = n, v
+	bestID, best, size := bodyID, body, 0
+	consider := func(id NodeID, n *html.Node) {
+		if v := t.TextLenID(ctx, id); v > size || v == size && v > 0 && id < bestID {
+			bestID, best, size = id, n, v
 		}
 	}
-	t.Walk(ctx, body, func(n *html.Node) bool {
-		if n.Type == html.ElementNode && mainPattern.Match(n) {
-			consider(n)
+	for i := bodyID; i < bodyEnd; {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		return true
-	})
+		v := nodes[i]
+		if v.Hidden {
+			i = v.End
+			continue
+		}
+		n := v.Node
+		if n.Type == html.ElementNode && isMainPattern(n) {
+			consider(i, n)
+		}
+		i++
+	}
 	if size < 500 {
-		for n := range t.Elements(body) {
-			if !tree.Is(n, "div") && !tree.Is(n, "section") {
+		for c := bodyID + 1; c < bodyEnd; c = nodes[c].End {
+			v := nodes[c]
+			if v.Hidden {
 				continue
 			}
-			name := strings.ToLower(tree.Attr(n, "class") + " " + tree.Attr(n, "id"))
-			if !strings.Contains(name, "nav") && !strings.Contains(name, "header") && !strings.Contains(name, "footer") && !strings.Contains(name, "sidebar") && !strings.Contains(name, "menu") {
-				consider(n)
+			n := v.Node
+			if n.Type != html.ElementNode || n.Data != "div" && n.Data != "section" {
+				continue
+			}
+			if !hasChromeKeyword(tree.Attr(n, "class")) && !hasChromeKeyword(tree.Attr(n, "id")) {
+				consider(c, n)
 			}
 		}
 	}
@@ -140,12 +203,16 @@ type extraction struct {
 	ctx              context.Context
 	req              Request
 	root             *html.Node
+	rootID           NodeID
 	limits           Limits
 	expanded, output int64
 	sources          []*tableSource
 	claims           map[*html.Node]*tableSource
 	containsClaim    map[*html.Node]bool
+	hasDivGrids      bool
 	ids              map[string]*html.Node
+	textBuf          []byte
+	expandBuf        *expandScratch
 	stats            workCounts
 }
 type workCounts struct{ expansions, fullCSV, outerHTML int }
@@ -161,10 +228,11 @@ func (p *Page) extract(ctx context.Context, r Request, sel cascadia.Selector) (R
 	if err != nil {
 		return Result{}, err
 	}
-	q := extraction{Tree: p.dom, ctx: ctx, req: r, root: n, limits: p.limits}
+	rootID := p.dom.IDs[n]
+	q := extraction{Tree: p.dom, ctx: ctx, req: r, root: n, rootID: rootID, limits: p.limits}
 	meta := p.meta
 	meta.Scope = r.Scope
-	meta.ScopeNodeID = p.dom.IDs[n]
+	meta.ScopeNodeID = rootID
 	return q.run(meta)
 }
 

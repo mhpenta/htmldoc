@@ -3,6 +3,7 @@ package htmldoc
 import (
 	"bufio"
 	"crypto/sha256"
+	"hash"
 	"io"
 	"slices"
 	"strings"
@@ -30,13 +31,23 @@ type RecordGroup struct {
 }
 type signature struct{ tag, class string }
 
-func signatureOf(n *html.Node) signature {
-	tokens := slices.Collect(tree.ClassTokens(strings.ToLower(tree.Attr(n, "class"))))
+func signatureOf(n *html.Node, buf *[]string) signature {
+	raw := tree.Attr(n, "class")
+	if raw == "" {
+		return signature{n.Data, ""}
+	}
+	tokens := (*buf)[:0]
+	for tok := range tree.ClassTokens(strings.ToLower(raw)) {
+		tokens = append(tokens, tok)
+	}
 	slices.Sort(tokens)
-	return signature{n.Data, strings.Join(slices.Compact(tokens), ".")}
+	res := strings.Join(slices.Compact(tokens), ".")
+	*buf = tokens[:0]
+	return signature{n.Data, res}
 }
 
 type recordCandidate struct {
+	id   NodeID
 	node *html.Node
 	size int
 }
@@ -48,66 +59,97 @@ type recordLengths struct {
 	sizes []int
 }
 
-func (q *extraction) group(container *html.Node, lengths *recordLengths) (signature, []recordCandidate) {
+type recordScratch struct {
+	sigIdx  map[signature]int
+	order   []signature
+	buckets [][]recordCandidate
+	tokens  []string
+}
+
+func (q *extraction) group(containerID NodeID, lengths *recordLengths, scratch *recordScratch) (signature, []recordCandidate) {
+	nodes := q.Nodes
+	containerEnd := nodes[containerID].End
 	// At least three direct elements are necessary regardless of their text.
 	count := 0
-	for range q.Elements(container) {
-		count++
-		if count == 3 {
-			break
+	for c := containerID + 1; c < containerEnd; c = nodes[c].End {
+		cv := nodes[c]
+		if !cv.Hidden && cv.Node.Type == html.ElementNode {
+			count++
+			if count == 3 {
+				break
+			}
 		}
 	}
 	if count < 3 {
 		return signature{}, nil
 	}
-	id := q.IDs[container]
-	if id < lengths.first || id-lengths.first >= NodeID(len(lengths.sizes)) {
-		lengths.first = id
-		sizes, err := q.TextLengths(q.ctx, container)
+	if containerID < lengths.first || containerID-lengths.first >= NodeID(len(lengths.sizes)) {
+		lengths.first = containerID
+		sizes, err := q.TextLengthsID(q.ctx, containerID)
 		if err != nil {
 			return signature{}, nil
 		}
 		lengths.sizes = sizes
 	}
-	groups := make(map[signature][]recordCandidate)
-	var order []signature
+	if scratch.sigIdx == nil {
+		scratch.sigIdx = make(map[signature]int)
+	} else {
+		clear(scratch.sigIdx)
+	}
+	for i := range scratch.order {
+		scratch.buckets[i] = scratch.buckets[i][:0]
+	}
+	scratch.order = scratch.order[:0]
+
 	total := 0
-	for c := range q.Elements(container) {
+	for c := containerID + 1; c < containerEnd; c = nodes[c].End {
 		if q.ctx.Err() != nil {
 			break
 		}
-		size := lengths.sizes[q.IDs[c]-lengths.first]
+		cv := nodes[c]
+		if cv.Hidden || cv.Node.Type != html.ElementNode {
+			continue
+		}
+		size := lengths.sizes[c-lengths.first]
 		if size < 8 {
 			continue
 		}
-		key := signatureOf(c)
-		if groups[key] == nil {
-			order = append(order, key)
+		key := signatureOf(cv.Node, &scratch.tokens)
+		idx, ok := scratch.sigIdx[key]
+		if !ok {
+			idx = len(scratch.order)
+			scratch.sigIdx[key] = idx
+			scratch.order = append(scratch.order, key)
+			if idx >= len(scratch.buckets) {
+				scratch.buckets = append(scratch.buckets, nil)
+			}
 		}
-		groups[key] = append(groups[key], recordCandidate{c, size})
+		scratch.buckets[idx] = append(scratch.buckets[idx], recordCandidate{c, cv.Node, size})
 		total++
 	}
 	var bestKey signature
 	var best []recordCandidate
 	bestScore := 0
-	for _, key := range order {
-		candidates := groups[key]
+	for idx, key := range scratch.order {
+		candidates := scratch.buckets[idx]
 		if len(candidates) < 3 || len(candidates)*5 < 3*total {
 			continue
 		}
 		low, high, size := -1, 0, 0
 		valid := true
 		for _, r := range candidates {
-			count := 0
-			for c := range q.Elements(r.node) {
-				if lengths.sizes[q.IDs[c]-lengths.first] > 0 {
-					count++
+			childCount := 0
+			rEnd := nodes[r.id].End
+			for gc := r.id + 1; gc < rEnd; gc = nodes[gc].End {
+				gcv := nodes[gc]
+				if !gcv.Hidden && gcv.Node.Type == html.ElementNode && lengths.sizes[gc-lengths.first] > 0 {
+					childCount++
 				}
 			}
-			if low < 0 || count < low {
-				low = count
+			if low < 0 || childCount < low {
+				low = childCount
 			}
-			high = max(high, count)
+			high = max(high, childCount)
 			size += r.size
 			if low == 0 || high-low > 2 {
 				valid = false
@@ -148,39 +190,53 @@ func (q *extraction) records() ([]RecordGroup, error) {
 	if preview == 0 {
 		preview = 3
 	}
+	nodes := q.Nodes
+	rootID := q.rootID
+	if rootID == 0 {
+		rootID = q.IDs[q.root]
+	}
 	var lengths recordLengths
+	var scratch recordScratch
+	var h hash.Hash
+	var bw *bufio.Writer
 	seen := make(map[[sha256.Size]byte]bool)
-	for i, end := q.IDs[q.root], q.Info(q.root).End; i < end && len(out) < limit; {
+	for i, end := rootID, nodes[rootID].End; i < end && len(out) < limit; {
 		if err := q.ctx.Err(); err != nil {
 			return nil, err
 		}
-		info := q.Nodes[i]
+		info := nodes[i]
 		n := info.Node
-		if info.Hidden || n.Type != html.ElementNode || tree.Is(n, "table") || q.claims[n] != nil {
+		if info.Hidden || n.Type != html.ElementNode || n.Data == "table" || q.claims[n] != nil {
 			i = info.End
 			continue
 		}
+		curID := i
 		i++
 		switch n.Data {
 		case "body", "main", "article", "section", "div", "ul", "ol":
 		default:
 			continue
 		}
-		if q.hasTable(n) {
+		if info.HasTable || q.containsClaim[n] || q.claims[n] != nil {
 			continue
 		}
-		key, records := q.group(n, &lengths)
+		key, records := q.group(curID, &lengths, &scratch)
 		if len(records) == 0 {
 			continue
 		}
-		h := sha256.New()
-		w := bufio.NewWriter(checkedWriter{q, h})
+		if h == nil {
+			h = sha256.New()
+			bw = bufio.NewWriter(checkedWriter{q, h})
+		} else {
+			h.Reset()
+			bw.Reset(checkedWriter{q, h})
+		}
 		for _, r := range records {
-			if err := q.visibleHTML(w, r.node); err != nil {
+			if err := q.visibleHTML(bw, r.node); err != nil {
 				return nil, err
 			}
 		}
-		if err := w.Flush(); err != nil {
+		if err := bw.Flush(); err != nil {
 			return nil, err
 		}
 		var digest [sha256.Size]byte
@@ -189,22 +245,26 @@ func (q *extraction) records() ([]RecordGroup, error) {
 			continue
 		}
 		seen[digest] = true
-		container := signatureOf(n)
-		g := RecordGroup{Index: len(out), ContainerID: q.IDs[n], ContainerTag: container.tag, ContainerClasses: container.class, RecordTag: key.tag, RecordClasses: key.class, RecordCount: len(records)}
-		for _, s := range []string{container.tag, container.class, key.tag, key.class} {
+		container := signatureOf(n, &scratch.tokens)
+		g := RecordGroup{Index: len(out), ContainerID: curID, ContainerTag: container.tag, ContainerClasses: container.class, RecordTag: key.tag, RecordClasses: key.class, RecordCount: len(records)}
+		for _, s := range [...]string{container.tag, container.class, key.tag, key.class} {
 			if err := q.charge("records", len(s)); err != nil {
 				return nil, err
 			}
 		}
 		for j, r := range records[:min(len(records), preview)] {
-			for _, size := range []int{r.size, len(key.tag), len(key.class)} {
+			for _, size := range [...]int{r.size, len(key.tag), len(key.class)} {
 				if err := q.charge("records", size); err != nil {
 					return nil, err
 				}
 			}
-			item := Record{Index: j, NodeID: q.IDs[r.node], Tag: key.tag, Classes: key.class, TextLength: r.size, Text: q.Text(q.ctx, r.node, tree.Heuristic)}
-			for range q.Elements(r.node) {
-				item.DirectChildCount++
+			item := Record{Index: j, NodeID: r.id, Tag: key.tag, Classes: key.class, TextLength: r.size, Text: q.TextIDBuf(q.ctx, r.id, tree.Heuristic, &q.textBuf)}
+			rEnd := nodes[r.id].End
+			for gc := r.id + 1; gc < rEnd; gc = nodes[gc].End {
+				gcv := nodes[gc]
+				if !gcv.Hidden && gcv.Node.Type == html.ElementNode {
+					item.DirectChildCount++
+				}
 			}
 			if opts.IncludeHTML {
 				q.stats.outerHTML++
@@ -224,5 +284,5 @@ func (q *extraction) records() ([]RecordGroup, error) {
 		}
 		out = append(out, g)
 	}
-	return out, nil
+	return out, q.ctx.Err()
 }

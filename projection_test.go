@@ -12,7 +12,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/andybalholm/cascadia"
 	"github.com/mhpenta/htmldoc/csvutil"
+	xhtml "golang.org/x/net/html"
 )
 
 const simple = "<table><tr><th>K</th><th>V</th></tr><tr><td>A</td><td>1</td></tr></table>"
@@ -457,5 +459,48 @@ func TestFilteredHTMLPreservesRendererSemantics(t *testing.T) {
 		if out.String() != want {
 			t.Errorf("%q: got %q, want %q", tc.raw, out.String(), want)
 		}
+	}
+}
+
+func TestMainPatternParity(t *testing.T) {
+	wantSel := cascadia.MustCompile("div.content,div.main-content,div.article,div.post,div.entry-content,div#content,div#main-content,div#main,div.post-content,section.content")
+	raw := `<div></div>
+		<div class="content"></div>
+		<div class="foo	main-content bar"></div>
+		<div class="Content"></div>
+		<div id="main"></div>
+		<div id="main-content"></div>
+		<div id="content"></div>
+		<div class="post-content"></div>
+		<div class="entry-content"></div>
+		<div class="article"></div>
+		<div class="post"></div>
+		<section class="content"></section>
+		<section id="main"></section>
+		<section class="article"></section>
+		<article class="content"></article>`
+	p := page(t, raw, Limits{})
+	for _, v := range p.dom.Nodes[1:] {
+		if v.Node.Type != xhtml.ElementNode {
+			continue
+		}
+		if got, want := isMainPattern(v.Node), wantSel.Match(v.Node); got != want {
+			t.Errorf("<%s %+v>: isMainPattern=%v, cascadia=%v", v.Node.Data, v.Node.Attr, got, want)
+		}
+	}
+}
+
+func TestOmitWhitespaceAcrossCommentsAndHiddenSiblings(t *testing.T) {
+	// First space after <p>A</p><!-- note --> is omitted (prev non-comment is structural);
+	// second space after <span hidden>x</span> is kept (prev visible sibling is the first text node).
+	raw := `<div><p>A</p><!-- note --> <span hidden>x</span> <b>B</b></div>` +
+		`<div><span>X</span><!-- note --> <i hidden>h</i> <span>Y</span></div>`
+	p := page(t, raw, Limits{})
+	res := runExtract(t, p, Request{Text: &TextOptions{}, SourceMap: true})
+	if res.SourceMap.Text != "A\n B\nX  Y\n" {
+		t.Fatalf("SourceMap.Text = %q, want %q", res.SourceMap.Text, "A\n B\nX  Y\n")
+	}
+	if res.Text != "A\nB\nX Y" {
+		t.Fatalf("Text = %q, want %q", res.Text, "A\nB\nX Y")
 	}
 }

@@ -41,6 +41,20 @@ func Format(rows [][]string, delimiter rune, quoteAll bool) (string, error) {
 	return b.String(), nil
 }
 
+func fieldNeedsQuote(col string, delimiter rune) bool {
+	if delimiter < utf8.RuneSelf {
+		db := byte(delimiter)
+		for i := 0; i < len(col); i++ {
+			b := col[i]
+			if b == db || b == '"' || b == '\r' || b == '\n' {
+				return true
+			}
+		}
+		return false
+	}
+	return strings.ContainsRune(col, delimiter) || strings.ContainsAny(col, "\"\r\n")
+}
+
 // Write streams records to w. When finalLF is false, the trailing newline after
 // the last row is omitted (useful for inline CSV blocks inside plaintext).
 func Write(w io.Writer, rows [][]string, delimiter rune, quoteAll, finalLF bool) error {
@@ -49,7 +63,15 @@ func Write(w io.Writer, rows [][]string, delimiter rune, quoteAll, finalLF bool)
 		return err
 	}
 	delim := string(delimiter)
-	put := func(s string) error { _, err := io.WriteString(w, s); return err }
+	sw, isSW := w.(io.StringWriter)
+	put := func(s string) error {
+		if isSW {
+			_, err := sw.WriteString(s)
+			return err
+		}
+		_, err := w.Write([]byte(s))
+		return err
+	}
 	for j, row := range rows {
 		for i, col := range row {
 			if i > 0 {
@@ -57,10 +79,7 @@ func Write(w io.Writer, rows [][]string, delimiter rune, quoteAll, finalLF bool)
 					return err
 				}
 			}
-			needsQuote := quoteAll ||
-				(len(row) == 1 && col == "") ||
-				strings.ContainsRune(col, delimiter) ||
-				strings.ContainsAny(col, "\"\r\n")
+			needsQuote := quoteAll || (len(row) == 1 && col == "") || fieldNeedsQuote(col, delimiter)
 			if needsQuote {
 				if err := put("\""); err != nil {
 					return err

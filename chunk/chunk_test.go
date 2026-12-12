@@ -1,12 +1,14 @@
 package chunk_test
 
 import (
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/mhpenta/htmldoc"
 	"github.com/mhpenta/htmldoc/chunk"
+	"github.com/sentencizer/sentencizer"
 )
 
 func rejoin(chunks []chunk.Chunk) string {
@@ -149,4 +151,69 @@ func TestChunksBlockOnlyMalformedFallbackAndParallel(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestDefaultSplitterSkipParity(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("<body>")
+	for i := range 25 {
+		b.WriteString("<h3>Note ")
+		b.WriteString(strings.Repeat("A", i%5+1))
+		b.WriteString("</h3><p>Short intro.</p>")
+		b.WriteString("<p>Revenue grew 18.4% year over year to $1,240.5 million. ")
+		b.WriteString("Operating margin expanded by 210 bps in Q3 FY2025. ")
+		b.WriteString("Management expects continued momentum across North America and EMEA.</p>")
+		if i%5 == 0 {
+			b.WriteString("<table><tr><td>Period</td><td>2025</td><td>2024</td></tr><tr><td>Revenue</td><td>$1,240</td><td>$1,048</td></tr></table>")
+		}
+	}
+	b.WriteString("</body>")
+
+	sm, err := htmldoc.ParseSourceMap(t.Context(), []byte(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seg := sentencizer.NewSegmenter("en")
+	fullSplitter := func(text string) []chunk.Span {
+		raw := seg.TextSpans(text)
+		out := make([]chunk.Span, len(raw))
+		for i, s := range raw {
+			out[i] = chunk.Span{Start: s.Start, End: s.End}
+		}
+		return out
+	}
+	for _, target := range []int{20, 200, 700, 2048} {
+		got := chunk.SourceMap(sm, chunk.Options{TargetBytes: target})
+		want := chunk.SourceMap(sm, chunk.Options{TargetBytes: target, Splitter: fullSplitter})
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("TargetBytes=%d: got %d chunks, want %d chunks", target, len(got), len(want))
+		}
+	}
+}
+
+func BenchmarkSourceMap(b *testing.B) {
+	para := "<p>Revenue grew 18.4% year over year to $1,240.5 million. Operating margin expanded by 210 bps in Q3. Management expects continued momentum across enterprise accounts.</p>"
+	tbl := "<table><tr><td>Metric</td><td>Q3 2025</td><td>Q3 2024</td></tr><tr><td>Revenue</td><td>$1,240</td><td>$1,048</td></tr></table>"
+	raw := []byte("<body>" + strings.Repeat("<h3>Section</h3>"+para+para+tbl, 20) + "</body>")
+	sm, err := htmldoc.ParseSourceMap(b.Context(), raw)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		opts chunk.Options
+	}{
+		{"Target700", chunk.Options{TargetBytes: 700}},
+		{"Target2048", chunk.Options{TargetBytes: 2048}},
+		{"BlockOnly", chunk.Options{TargetBytes: 2048, BlockOnly: true}},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if got := chunk.SourceMap(sm, tc.opts); len(got) == 0 {
+					b.Fatal("empty chunks")
+				}
+			}
+		})
+	}
 }

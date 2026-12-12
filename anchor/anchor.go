@@ -115,81 +115,159 @@ func normalizedRune(r rune) rune {
 
 func (d *Document) project() projection {
 	if d.projection == nil {
-		p := projectText(d.Text)
+		p := projectText(d.Text, true)
 		d.projection = &p
 	}
 	return *d.projection
 }
 
-func projectText(text string) projection {
-	p := projection{}
-	var b strings.Builder
-	lastSpace := false
-	for start, r := range text {
-		end := start + utf8.RuneLen(r)
-		n := normalizedRune(r)
-		if n == ' ' && lastSpace {
-			p.ends[len(p.ends)-1] = end
-			continue
-		}
-		encoded := string(n)
-		b.WriteString(encoded)
-		for range len(encoded) {
-			p.starts = append(p.starts, start)
-			p.ends = append(p.ends, end)
-		}
-		lastSpace = n == ' '
-	}
-	p.text = b.String()
-	return sentenceProjection(p)
+func isSentenceEnd(r rune) bool {
+	return r == '.' || r == '!' || r == '?' || r == ';' || r == ':'
 }
 
-// Only sentence-like boundaries may disappear. Never turn adjacent paragraphs
-// containing "1" and "0" into "10", or concatenate two words into a new word.
-func sentenceProjection(base projection) projection {
-	p := projection{}
+func isSentenceNext(r rune) bool {
+	return r == '"' || r == '\'' || unicode.IsLetter(r)
+}
+
+// projectText normalizes quotes/whitespace and elides spaces at sentence-like
+// boundaries in a single pass. Only sentence-like boundaries may disappear:
+// adjacent paragraphs containing "1" and "0" never become "10", and two words
+// are never concatenated.
+func projectText(text string, trackOffsets bool) projection {
 	var b strings.Builder
-	for i, r := range base.text {
-		omit := false
-		if r == ' ' && i > 0 && i+1 < len(base.text) {
-			previous, _ := utf8.DecodeLastRuneInString(base.text[:i])
-			next, _ := utf8.DecodeRuneInString(base.text[i+1:])
-			if strings.ContainsRune(".!?;:", previous) && (unicode.IsLetter(next) || strings.ContainsRune("\"'‘’“”", next)) {
-				omit = true
-			}
+	b.Grow(len(text))
+	var starts, ends []int
+	if trackOffsets {
+		starts = make([]int, 0, len(text))
+		ends = make([]int, 0, len(text))
+	}
+	var buf [utf8.UTFMax]byte
+	pendingSpace := false
+	spaceStart, spaceEnd := 0, 0
+	hasPrev := false
+	var prevRune rune
+
+	for start := 0; start < len(text); {
+		var r rune
+		var w int
+		if b0 := text[start]; b0 < utf8.RuneSelf {
+			r, w = rune(b0), 1
+		} else {
+			r, w = utf8.DecodeRuneInString(text[start:])
 		}
-		if omit {
+		end := start + w
+		n := normalizedRune(r)
+		if n == ' ' {
+			if !pendingSpace {
+				pendingSpace = true
+				spaceStart, spaceEnd = start, end
+			} else {
+				spaceEnd = end
+			}
+			start = end
 			continue
 		}
-		length := utf8.RuneLen(r)
-		b.WriteRune(r)
-		p.starts = append(p.starts, base.starts[i:i+length]...)
-		p.ends = append(p.ends, base.ends[i:i+length]...)
+		if pendingSpace {
+			if !(hasPrev && isSentenceEnd(prevRune) && isSentenceNext(n)) {
+				b.WriteByte(' ')
+				if trackOffsets {
+					starts = append(starts, spaceStart)
+					ends = append(ends, spaceEnd)
+				}
+			}
+			pendingSpace = false
+		}
+		if n < utf8.RuneSelf {
+			b.WriteByte(byte(n))
+			if trackOffsets {
+				starts = append(starts, start)
+				ends = append(ends, end)
+			}
+		} else {
+			ew := utf8.EncodeRune(buf[:], n)
+			b.Write(buf[:ew])
+			if trackOffsets {
+				for range ew {
+					starts = append(starts, start)
+					ends = append(ends, end)
+				}
+			}
+		}
+		prevRune = n
+		hasPrev = true
+		start = end
 	}
-	p.text = b.String()
-	return p
+	if pendingSpace {
+		b.WriteByte(' ')
+		if trackOffsets {
+			starts = append(starts, spaceStart)
+			ends = append(ends, spaceEnd)
+		}
+	}
+	return projection{text: b.String(), starts: starts, ends: ends}
 }
 
 // Normalize applies the anchor projection rules (smart-quote folding,
 // whitespace collapsing, and sentence-boundary space elision) to s.
 func Normalize(s string) string {
-	return projectText(s).text
+	return projectText(s, false).text
 }
 
 // Hash returns a lowercase hex SHA-256 fingerprint of the document's normalized
 // visible text. Formatting or excluded chrome changes do not affect the hash.
 func (d *Document) Hash() string {
 	if d.hash == "" {
-		d.hash = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimSpace(d.project().text))))
+		s := strings.TrimSpace(d.project().text)
+		h := sha256.New()
+		var buf [512]byte
+		for len(s) > 0 {
+			n := copy(buf[:], s)
+			h.Write(buf[:n])
+			s = s[n:]
+		}
+		d.hash = fmt.Sprintf("%x", h.Sum(nil))
 	}
 	return d.hash
+}
+
+func validInputs(quote, prefix, suffix string) bool {
+	if utf8.ValidString(quote) && utf8.ValidString(prefix) && utf8.ValidString(suffix) {
+		return true
+	}
+	return utf8.ValidString(quote + prefix + suffix)
+}
+
+func lastNRunes(s string, n int) string {
+	i := len(s)
+	for count := 0; count < n && i > 0; count++ {
+		if s[i-1] < utf8.RuneSelf {
+			i--
+		} else {
+			_, w := utf8.DecodeLastRuneInString(s[:i])
+			i -= w
+		}
+	}
+	return s[i:]
+}
+
+func firstNRunes(s string, n int) string {
+	i := 0
+	for count := 0; count < n && i < len(s); count++ {
+		if s[i] < utf8.RuneSelf {
+			i++
+		} else {
+			_, w := utf8.DecodeRuneInString(s[i:])
+			i += w
+		}
+	}
+	return s[:i]
 }
 
 // Resolve locates a unique exact match for quote (disambiguated by optional
 // prefix and suffix) after formatting normalization. No case folding, stemming,
 // word edits, or fuzzy matching are performed.
 func (d *Document) Resolve(quote, prefix, suffix string) (Match, error) {
-	if !utf8.ValidString(quote+prefix+suffix) || len(quote) > MaxQuoteBytes || len(prefix) > MaxContextBytes || len(suffix) > MaxContextBytes {
+	if !validInputs(quote, prefix, suffix) || len(quote) > MaxQuoteBytes || len(prefix) > MaxContextBytes || len(suffix) > MaxContextBytes {
 		return Match{}, fmt.Errorf("%w: quote or context exceeds limits", ErrInvalid)
 	}
 	query := strings.Trim(Normalize(quote), " ")
@@ -238,14 +316,15 @@ func (d *Document) Create(quote, prefix, suffix string) (Anchor, Match, error) {
 	}
 	// Retain enough canonical context for this exact occurrence to be resolved
 	// again. Context grows for repetitive documents instead of trusting index order.
-	before, after := []rune(d.Text[:m.Start]), []rune(d.Text[m.End:])
+	beforeText, afterText := d.Text[:m.Start], d.Text[m.End:]
+	hash := d.Hash()
 	for size := 96; size <= MaxContextBytes/4; size *= 2 {
 		a := Anchor{
 			Version:        Version,
 			Quote:          d.Text[m.Start:m.End],
-			Prefix:         string(before[max(0, len(before)-size):]),
-			Suffix:         string(after[:min(size, len(after))]),
-			SourceTextHash: d.Hash(),
+			Prefix:         lastNRunes(beforeText, size),
+			Suffix:         firstNRunes(afterText, size),
+			SourceTextHash: hash,
 		}
 		resolved, resolveErr := d.Resolve(a.Quote, a.Prefix, a.Suffix)
 		if resolveErr == nil && resolved == m {

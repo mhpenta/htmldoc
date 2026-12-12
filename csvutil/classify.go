@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -25,13 +26,6 @@ const (
 	minWordsForSentence        = 4
 	maxUnitHeaderTokens        = 8
 )
-
-var monthTokens = []string{
-	"january", "february", "march", "april", "june",
-	"july", "august", "september", "october", "november", "december",
-	"jan", "feb", "mar", "apr", "jun",
-	"jul", "aug", "sep", "sept", "oct", "nov", "dec",
-}
 
 var unitHeaderPhrases = []string{
 	"in thousands",
@@ -87,12 +81,50 @@ func IsMostlyTextRows(rows [][]string, sentenceRatioThreshold, textRatioThreshol
 	return classify(slices.Values(rows), sentenceRatioThreshold, textRatioThreshold)
 }
 
+func appendFields(dst []string, s string) []string {
+	dst = dst[:0]
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if b == ' ' || (b >= '\t' && b <= '\r') {
+				i++
+				continue
+			}
+		} else {
+			r, w := utf8.DecodeRuneInString(s[i:])
+			if unicode.IsSpace(r) {
+				i += w
+				continue
+			}
+		}
+		start := i
+		for i < len(s) {
+			b := s[i]
+			if b < utf8.RuneSelf {
+				if b == ' ' || (b >= '\t' && b <= '\r') {
+					break
+				}
+				i++
+			} else {
+				r, w := utf8.DecodeRuneInString(s[i:])
+				if unicode.IsSpace(r) {
+					break
+				}
+				i += w
+			}
+		}
+		dst = append(dst, s[start:i])
+	}
+	return dst
+}
+
 func classify(rows iter.Seq[[]string], sentenceRatioThreshold, textRatioThreshold float64) bool {
 	var totalTokens, textTokens, sentenceCells, totalCells int
+	var tokens []string
 	for fields := range rows {
 		for _, field := range fields {
 			trimmed := strings.Trim(field, "\" ")
-			tokens := strings.Fields(trimmed)
+			tokens = appendFields(tokens, trimmed)
 			cellIsUnitHeader := len(tokens) <= maxUnitHeaderTokens && isUnitHeaderCell(trimmed)
 
 			cellTokens := 0
@@ -130,10 +162,43 @@ func classify(rows iter.Seq[[]string], sentenceRatioThreshold, textRatioThreshol
 	return textRatio > textRatioThreshold
 }
 
+func containsASCIILower(s, sub string) bool {
+	if len(sub) > len(s) {
+		return false
+	}
+	limit := len(s) - len(sub)
+	first := sub[0]
+	for i := 0; i <= limit; i++ {
+		if s[i]|0x20 != first {
+			continue
+		}
+		match := true
+		for j := 1; j < len(sub); j++ {
+			b := s[i+j]
+			want := sub[j]
+			if want == ' ' {
+				if b != ' ' {
+					match = false
+					break
+				}
+			} else if b|0x20 != want {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
 func isUnitHeaderCell(s string) bool {
-	lower := strings.ToLower(s)
+	if !containsASCIILower(s, "in ") {
+		return false
+	}
 	for _, phrase := range unitHeaderPhrases {
-		if strings.Contains(lower, phrase) {
+		if containsASCIILower(s, phrase) {
 			return true
 		}
 	}
@@ -141,8 +206,46 @@ func isUnitHeaderCell(s string) bool {
 }
 
 func finite(s string) bool {
-	v, err := strconv.ParseFloat(strings.ReplaceAll(s, ",", ""), 64)
-	return err == nil && !math.IsInf(v, 0) && !math.IsNaN(v)
+	if s == "" {
+		return false
+	}
+	b0 := s[0]
+	if (b0 < '0' || b0 > '9') && b0 != '+' && b0 != '-' && b0 != '.' && b0 != ',' {
+		return false
+	}
+	// Fast path for plain comma-separated integers/decimals without calling
+	// strconv.ParseFloat (which allocates *strconv.NumError on non-numbers).
+	i := 0
+	if b0 == '+' || b0 == '-' {
+		i = 1
+	}
+	digits, dots := 0, 0
+	for ; i < len(s); i++ {
+		b := s[i]
+		switch {
+		case b >= '0' && b <= '9':
+			digits++
+		case b == ',':
+		case b == '.':
+			dots++
+			if dots > 1 {
+				return false
+			}
+		case b == 'e' || b == 'E' || b == 'x' || b == 'X' || b == '_':
+			v, err := strconv.ParseFloat(strings.ReplaceAll(s, ",", ""), 64)
+			return err == nil && !math.IsInf(v, 0) && !math.IsNaN(v)
+		default:
+			return false
+		}
+	}
+	if digits == 0 {
+		return false
+	}
+	if digits > 300 {
+		v, err := strconv.ParseFloat(strings.ReplaceAll(s, ",", ""), 64)
+		return err == nil && !math.IsInf(v, 0) && !math.IsNaN(v)
+	}
+	return true
 }
 
 func isISODate(s string) bool {
@@ -160,41 +263,77 @@ func isISODate(s string) bool {
 	return true
 }
 
+func trimPunct(s string) string {
+	if s == "" {
+		return ""
+	}
+	first, last := s[0], s[len(s)-1]
+	if first < utf8.RuneSelf && last < utf8.RuneSelf &&
+		!unicode.IsPunct(rune(first)) && !unicode.IsPunct(rune(last)) {
+		return s
+	}
+	return strings.TrimFunc(s, unicode.IsPunct)
+}
+
+func isMonthLower(s string) bool {
+	switch s {
+	case "january", "february", "march", "april", "june",
+		"july", "august", "september", "october", "november", "december",
+		"jan", "feb", "mar", "apr", "jun",
+		"jul", "aug", "sep", "sept", "oct", "nov", "dec":
+		return true
+	}
+	return false
+}
+
 func isNumericOrDateToken(s string, tokens []string, i int) bool {
 	trimmed := strings.Trim(s, "$,€£¥()-–—−%\"'")
 	if trimmed == "" || finite(trimmed) {
 		return true
 	}
-	lower := strings.ToLower(strings.TrimFunc(s, unicode.IsPunct))
-	if isISODate(lower) {
+	core := trimPunct(s)
+	if len(core) == 10 && isISODate(core) {
 		return true
 	}
+	if len(core) < 3 || len(core) > 9 {
+		return false
+	}
+	var buf [9]byte
+	for j := 0; j < len(core); j++ {
+		b := core[j]
+		if b >= utf8.RuneSelf {
+			return false
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		buf[j] = b
+	}
+	lower := string(buf[:len(core)])
 	if lower == "may" {
-		for _, j := range []int{i - 1, i + 1} {
-			if j >= 0 && j < len(tokens) && dateComponent(tokens[j]) {
-				return true
-			}
+		if i > 0 && dateComponent(tokens[i-1]) {
+			return true
+		}
+		if i+1 < len(tokens) && dateComponent(tokens[i+1]) {
+			return true
 		}
 		return false
 	}
-	for _, month := range monthTokens {
-		if lower == month {
-			return true
-		}
-	}
-	return false
+	return isMonthLower(lower)
 }
 
 func dateComponent(s string) bool {
-	s = strings.TrimFunc(s, unicode.IsPunct)
-	if len(s) != 4 && len(s) > 2 {
+	s = trimPunct(s)
+	if len(s) != 4 && len(s) > 2 || len(s) == 0 {
 		return false
 	}
-	for _, c := range s {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
 		if c < '0' || c > '9' {
 			return false
 		}
+		n = n*10 + int(c-'0')
 	}
-	n, err := strconv.Atoi(s)
-	return err == nil && n > 0 && (len(s) == 4 || n <= 31)
+	return n > 0 && (len(s) == 4 || n <= 31)
 }

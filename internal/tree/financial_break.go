@@ -31,7 +31,10 @@ func markFinancialBreaks(ctx context.Context, raw []byte) ([]byte, bool, error) 
 			break
 		}
 		end := offset + len(z.Raw())
-		if token == html.SelfClosingTagToken && string(raw[offset:end]) == closedBreak {
+		if token == html.SelfClosingTagToken && end-offset == len(closedBreak) && string(raw[offset:end]) == closedBreak {
+			if copied == 0 {
+				out.Grow(len(raw) + 64)
+			}
 			out.Write(raw[copied:offset])
 			out.WriteString(markedBreak)
 			copied = end

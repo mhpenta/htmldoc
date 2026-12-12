@@ -91,16 +91,19 @@ func stripHeaders(ctx context.Context, data []byte, excluded func(*html.Node) bo
 		if k != html.StartTagToken && k != html.EndTagToken && k != html.SelfClosingTagToken {
 			continue
 		}
-		token := z.Token()
-		name := token.Data
 		if len(stack.frames) == 0 {
-			if k == html.StartTagToken && name == "ix:header" {
-				start = prev
-				ambiguous = false
-				stack.push(frame{name: name, protected: true})
+			if k == html.StartTagToken {
+				tn, _ := z.TagName()
+				if string(tn) == "ix:header" {
+					start = prev
+					ambiguous = false
+					stack.push(frame{name: "ix:header", protected: true})
+				}
 			}
 			continue
 		}
+		token := z.Token()
+		name := token.Data
 		if k != html.EndTagToken {
 			stack.popFrom(stack.impliedStart(name))
 			if !void[name] && !(k == html.SelfClosingTagToken && strings.Contains(name, ":")) {
@@ -144,6 +147,7 @@ var wrappers = words("div span font center section article aside header footer n
 func flatten(ctx context.Context, data []byte, limit int64, excluded func(*html.Node) bool) ([]byte, error) {
 	z := html.NewTokenizer(reader{ctx, bytes.NewReader(data)})
 	var out bytes.Buffer
+	out.Grow(len(data))
 	var stack openTags
 	var stray orphans
 	// Raw() may be modified by Token(). Slice the original bytes by offset.

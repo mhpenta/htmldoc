@@ -219,3 +219,83 @@ for (const tc of cases) {
 		t.Fatalf("node parity check failed: %v\n%s", err, out)
 	}
 }
+
+func TestNormalizeAndCreateEdgeCases(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{" . A", " .A"},
+		{"Hi. ", "Hi. "},
+		{"Hi.   Again", "Hi.Again"},
+		{"Hi. \u201cQuoted\u201d", `Hi."Quoted"`},
+		{"Hi. \u2018Single\u2019", "Hi.'Single'"},
+		{"1. 0", "1. 0"},
+		{"  \u00a0\t  ", " "},
+	} {
+		if got := anchor.Normalize(tc.in); got != tc.want {
+			t.Errorf("Normalize(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	// Verify Create slices multibyte context on valid UTF-8 rune boundaries (>200 runes).
+	prefixRunes := strings.Repeat("café🍵 ", 40)
+	suffixRunes := strings.Repeat("naïve€ ", 40)
+	htmlDoc := "<p>" + prefixRunes + "Target revenue was $100M." + suffixRunes + "</p>"
+	doc, err := anchor.FromHTML(t.Context(), []byte(htmlDoc), anchor.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, m, err := doc.Create("Target revenue was $100M.", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := doc.Resolve(a.Quote, a.Prefix, a.Suffix)
+	if err != nil || got != m {
+		t.Fatalf("round-trip failed: got=%+v want=%+v err=%v", got, m, err)
+	}
+	if len([]rune(a.Prefix)) != 96 || len([]rune(a.Suffix)) != 96 {
+		t.Fatalf("context rune lengths = (%d, %d), want (96, 96)", len([]rune(a.Prefix)), len([]rune(a.Suffix)))
+	}
+}
+
+func BenchmarkAnchor(b *testing.B) {
+	para := "<p>Revenue increased 18.4% to $1,240.5 million in the third quarter. Gross margin improved to 64.2%.</p>"
+	raw := []byte("<body>" + strings.Repeat(para, 100) + "<p>Unique closing disclosure: guidance raised to $5.1 billion.</p>" + strings.Repeat(para, 100) + "</body>")
+	sm, err := htmldoc.ParseSourceMap(b.Context(), raw)
+	if err != nil {
+		b.Fatal(err)
+	}
+	quote := "Unique closing disclosure: guidance raised to $5.1 billion."
+
+	b.Run("Hash", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			doc, _ := anchor.New(sm)
+			_ = doc.Hash()
+		}
+	})
+	b.Run("Normalize", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = anchor.Normalize(sm.Text)
+		}
+	})
+	b.Run("Resolve", func(b *testing.B) {
+		doc, _ := anchor.New(sm)
+		_ = doc.Hash()
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := doc.Resolve(quote, "", ""); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("Create", func(b *testing.B) {
+		doc, _ := anchor.New(sm)
+		_ = doc.Hash()
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, _, err := doc.Create(quote, "", ""); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
