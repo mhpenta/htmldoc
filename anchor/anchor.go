@@ -115,7 +115,7 @@ func normalizedRune(r rune) rune {
 
 func (d *Document) project() projection {
 	if d.projection == nil {
-		p := projectText(d.Text, true)
+		p := projectText(d.Text, true, nil)
 		d.projection = &p
 	}
 	return *d.projection
@@ -133,7 +133,7 @@ func isSentenceNext(r rune) bool {
 // boundaries in a single pass. Only sentence-like boundaries may disappear:
 // adjacent paragraphs containing "1" and "0" never become "10", and two words
 // are never concatenated.
-func projectText(text string, trackOffsets bool) projection {
+func projectText(text string, trackOffsets bool, skip []int) projection {
 	var b strings.Builder
 	b.Grow(len(text))
 	var starts, ends []int
@@ -148,6 +148,11 @@ func projectText(text string, trackOffsets bool) projection {
 	var prevRune rune
 
 	for start := 0; start < len(text); {
+		if len(skip) > 0 && start == skip[0] {
+			skip = skip[1:]
+			start++
+			continue
+		}
 		var r rune
 		var w int
 		if b0 := text[start]; b0 < utf8.RuneSelf {
@@ -210,7 +215,7 @@ func projectText(text string, trackOffsets bool) projection {
 // Normalize applies the anchor projection rules (smart-quote folding,
 // whitespace collapsing, and sentence-boundary space elision) to s.
 func Normalize(s string) string {
-	return projectText(s, false).text
+	return projectText(s, false, nil).text
 }
 
 // Hash returns a lowercase hex SHA-256 fingerprint of the document's normalized
@@ -275,9 +280,30 @@ func (d *Document) Resolve(quote, prefix, suffix string) (Match, error) {
 		return Match{}, fmt.Errorf("%w: quote must not be empty", ErrInvalid)
 	}
 	before, after := strings.Trim(Normalize(prefix), " "), strings.Trim(Normalize(suffix), " ")
+	m, err := d.project().match(query, before, after)
+	if err != ErrNotFound && err != ErrContext {
+		return m, err
+	}
+	// Saved quotes or their context may predate superscript separation.
+	// Skip only virtual inline spaces, retaining current source byte offsets.
+	var skip []int
+	for _, s := range d.Spans {
+		if s.NodeID == 0 && s.Start >= 0 && s.Start < len(d.Text) && d.Text[s.Start] == ' ' {
+			skip = append(skip, s.Start)
+		}
+	}
+	if len(skip) > 0 {
+		legacy, legacyErr := projectText(d.Text, true, skip).match(query, before, after)
+		if legacyErr != ErrNotFound {
+			return legacy, legacyErr
+		}
+	}
+	return m, err
+}
+
+func (p projection) match(query, before, after string) (Match, error) {
 	candidates := map[Match]bool{}
 	found := false
-	p := d.project()
 	for from := 0; from <= len(p.text)-len(query); {
 		relative := strings.Index(p.text[from:], query)
 		if relative < 0 {

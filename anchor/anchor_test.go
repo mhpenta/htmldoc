@@ -299,3 +299,61 @@ func BenchmarkAnchor(b *testing.B) {
 		}
 	})
 }
+
+func TestSuperscriptQuoteCompatibility(t *testing.T) {
+	doc, err := anchor.FromHTML(t.Context(), []byte(
+		`<p>Q4 2026 Guidance<sup>2</sup> includes Revenue<sup>3</sup>.</p><p>Note 4</p>`), anchor.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ quote, before, after, want string }{
+		{"Q4 2026 Guidance 2", "", "", "Q4 2026 Guidance 2"},
+		{"Q4 2026 Guidance2", "", " includes Revenue3", "Q4 2026 Guidance 2"},
+		{"includes", "Guidance2 ", " Revenue3.", "includes"},
+		{"Revenue3", "Guidance2 includes ", ".", "Revenue 3"},
+	} {
+		a, m, err := doc.Create(tc.quote, tc.before, tc.after)
+		if err != nil || a.Quote != tc.want || doc.Text[m.Start:m.End] != tc.want {
+			t.Fatalf("quote %q: %+v %+v %v", tc.quote, a, m, err)
+		}
+	}
+	if _, err := doc.Resolve("Note4", "", ""); !errors.Is(err, anchor.ErrNotFound) {
+		t.Fatalf("must preserve real whitespace, got %v", err)
+	}
+}
+
+func TestJSSuperscriptDOM(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	// Exercise buildDocument directly, without requiring a browser dependency.
+	const script = `
+const assert = require('node:assert/strict');
+const api = require('./quote_anchor.js');
+function element(localName, style, ...childNodes) {
+    const node = { localName, nodeType: 1, childNodes,
+        hasAttribute: () => false, getAttribute: key => key === 'style' ? style : null };
+    for (const child of childNodes) child.parentElement = node;
+    return node;
+}
+const text = textContent => ({ nodeType: 3, textContent });
+const body = element('body', '',
+    element('p', '', text('Q4 2026 Guidance'),
+        element('font', 'font-size:7.8pt;position:relative;top:-4.2pt;vertical-align:baseline', text('2'))),
+    element('p', '', text('Café'), element('sup', '', element('a', '', text('12'))), text('rose.')),
+    element('p', '', text('Net'), element('span', 'vertical-align:SUPER !important', text('3')), text(', Q'),
+        element('span', 'position:absolute;top:-1px', text('4'))));
+const source = api.buildDocument({ body });
+assert.equal(source.text, 'Q4 2026 Guidance 2\nCafé 12 rose.\nNet 3, Q4\n');
+for (const quote of ['Guidance2', 'Guidance 2']) {
+    const result = api.resolve(source, quote);
+    assert.equal(result.status, 'resolved');
+    assert.equal(source.text.slice(result.start, result.end), 'Guidance 2');
+}
+assert.equal(api.resolve(source, 'rose.', 'Café12', 'Net3').status, 'resolved');
+assert.equal(api.resolve(source, '2Café').status, 'quote_not_found');
+`
+	if out, err := exec.CommandContext(t.Context(), "node", "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("node superscript check failed: %v\n%s", err, out)
+	}
+}

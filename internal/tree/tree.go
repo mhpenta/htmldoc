@@ -18,6 +18,7 @@ type Info struct {
 	Ordinal                     int
 	Hidden, HasHidden, HasTable bool
 	IsBlock, IsStructural       bool
+	SpaceBefore                 bool // Virtual word boundary next to a numeric superscript.
 	financialBreak              bool
 }
 type Tree struct {
@@ -55,6 +56,7 @@ func index(ctx context.Context, root *html.Node, excluded func(*html.Node) bool,
 	}
 	t := &Tree{Nodes: make([]Info, 1, count+1), IDs: make(map[*html.Node]ID, count)}
 	ordinal := 0
+	var prev inlineText
 	var visit func(*html.Node, bool) error
 	visit = func(n *html.Node, hidden bool) error {
 		if err := ctx.Err(); err != nil {
@@ -88,6 +90,13 @@ func index(ctx context.Context, root *html.Node, excluded func(*html.Node) bool,
 			IsStructural:   isStructural,
 			financialBreak: financialBreak,
 		}
+		if !isHidden {
+			if isStructural {
+				prev = inlineText{}
+			} else if n.Type == html.TextNode && n.Data != "" {
+				entry.SpaceBefore = prev.spaceBefore(n)
+			}
+		}
 		if n.Type == html.ElementNode {
 			if n.Data == "table" {
 				ordinal++
@@ -106,6 +115,9 @@ func index(ctx context.Context, root *html.Node, excluded func(*html.Node) bool,
 			v := t.Nodes[child]
 			entry.HasHidden = entry.HasHidden || v.Hidden || v.HasHidden
 			entry.HasTable = entry.HasTable || v.HasTable
+		}
+		if isStructural && !isHidden {
+			prev = inlineText{}
 		}
 		entry.End = ID(len(t.Nodes))
 		t.Nodes[id] = entry
@@ -128,6 +140,7 @@ func Attr(n *html.Node, key string) string {
 	return ""
 }
 func (t *Tree) Info(n *html.Node) Info { return t.Nodes[t.IDs[n]] }
+
 // Children yields visible direct children using the preorder End links:
 // direct children of node id occupy [id+1, Nodes[id].End), stepping by Nodes[c].End.
 func (t *Tree) Children(n *html.Node) iter.Seq[*html.Node] {

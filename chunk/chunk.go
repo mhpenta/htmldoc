@@ -30,9 +30,11 @@ type SentenceSplitter func(text string) []Span
 
 // Options configures chunk sizing and sentence segmentation.
 type Options struct {
-	// TargetBytes is the minimum byte size before emitting a chunk at the next
-	// eligible sentence, block, or table-row boundary. A non-positive value
-	// emits the entire non-whitespace document as a single chunk.
+	// TargetBytes is the desired byte size before splitting at a sentence,
+	// block or table-row boundary. Substantial tables may start a chunk early.
+	// Tables up to three times the target stay intact. Larger tables keep
+	// their leading headers with data. A non-positive target emits the
+	// entire non-whitespace document as a single chunk.
 	TargetBytes int
 	// Language selects the sentencizer language code used when Splitter is nil
 	// and BlockOnly is false. Defaults to "en".
@@ -163,14 +165,13 @@ func SourceMap(sm *htmldoc.SourceMap, opts Options) []Chunk {
 
 	var chunks []Chunk
 	chunkStart := 0
+	emit := func(end int) {
+		chunks = append(chunks, Chunk{Text: sm.Text[chunkStart:end], Start: chunkStart, End: end})
+		chunkStart = end
+	}
 	addBoundary := func(end int) {
 		if end-chunkStart >= opts.TargetBytes {
-			chunks = append(chunks, Chunk{
-				Text:  sm.Text[chunkStart:end],
-				Start: chunkStart,
-				End:   end,
-			})
-			chunkStart = end
+			emit(end)
 		}
 	}
 	splitBlock := func(block string, offset int) {
@@ -193,7 +194,16 @@ func SourceMap(sm *htmldoc.SourceMap, opts Options) []Chunk {
 			continue
 		}
 		if block.Kind == htmldoc.BlockTable && block.Start >= tableEnd {
+			splitBlock(sm.Text[cursor:block.Start], cursor)
 			tableEnd = block.End
+			// Keep a short introductory heading with its table, but don't
+			// fill the start of a substantial table chunk with prior prose.
+			lead := sm.Text[chunkStart:block.Start]
+			if tableEnd-block.Start >= opts.TargetBytes && len(lead) >= opts.TargetBytes/3 && !isAllWhitespace(lead) {
+				emit(block.Start)
+			}
+			cursor = tablePrefixEnd(sm, index, opts.TargetBytes)
+			addBoundary(cursor)
 			continue
 		}
 		inTable := block.Start < tableEnd

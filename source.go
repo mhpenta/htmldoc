@@ -45,7 +45,7 @@ type Block struct {
 	Tag           string // HTML element name, including "tr" for filing chunk boundaries.
 }
 
-// NodeID zero denotes a virtual LF.
+// NodeID zero denotes a virtual line break or a superscript separator space.
 type Span struct {
 	Start, End int
 	NodeID     NodeID
@@ -208,6 +208,11 @@ func (q *extraction) sourceMap() (*SourceMap, error) {
 		if n.Type == html.TextNode {
 			if omitWhitespaceID(nodes, id, parentEnd, prevStructural) {
 				return nil
+			}
+			if v.SpaceBefore && needLF {
+				if err := appendSpan(" ", 0); err != nil {
+					return err
+				}
 			}
 			return appendSpan(n.Data, id)
 		}

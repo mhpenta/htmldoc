@@ -180,6 +180,11 @@ func (q *extraction) plaintext() (string, error) {
 			if omitWhitespaceID(nodes, id, parentEnd, prevStructural) {
 				return nil
 			}
+			if v.SpaceBefore && w.boundaryNeeded {
+				if err := w.text(" "); err != nil {
+					return err
+				}
+			}
 			return w.text(n.Data)
 		}
 		if n.Type != html.ElementNode {

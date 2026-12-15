@@ -12,7 +12,8 @@ import (
 	"github.com/mhpenta/htmldoc/internal/tree"
 )
 
-const ExtractionVersion = 1
+// ExtractionVersion 2 separates numeric superscripts from adjacent words.
+const ExtractionVersion = 2
 
 // Limits applies independently to each extraction. Zero fields select defaults
 // (10 MiB input, 64 MiB expanded cells, 64 MiB serialized output).

@@ -68,13 +68,36 @@
         return structural(prev) || structural(next);
     }
 
+    // Mirrors internal/tree/footnote.go. A raised number can be nested
+    // inside an inline link, span or font.
+    function numericSuperscript(node) {
+        if (!/^[0-9]{1,3}$/.test(node.textContent.trim())) return false;
+        for (let p = node.parentElement; p && !structural(p); p = p.parentElement) {
+            if (p.localName === 'sup') return true;
+            let relative = false, raised = false, superscript = false;
+            for (const declaration of (p.getAttribute('style') || '').split(';')) {
+                const colon = declaration.indexOf(':');
+                if (colon < 0) continue;
+                const key = declaration.slice(0, colon).trim().toLowerCase();
+                const value = declaration.slice(colon + 1).replace(/!\s*important\s*$/i, '').trim().toLowerCase();
+                if (key === 'vertical-align') superscript = value === 'super';
+                if (key === 'position') relative = value === 'relative';
+                if (key === 'top') raised = value.startsWith('-') && /[1-9]/.test(value);
+            }
+            if (superscript || relative && raised) return true;
+        }
+        return false;
+    }
+
     function buildDocument(document, options = {}) {
         const vis = compileVisibility(options);
         const root = options.rootSelector ? document.querySelector(options.rootSelector) : document.body;
         if (!root) throw new Error('source_unavailable');
         const parts = [];
         let text = '';
+        let previousMarker = false;
         function boundary() {
+            previousMarker = false;
             if (text.length && !isSpace(text[text.length - 1])) {
                 parts.push({ text: '\n', boundary: true, start: text.length });
                 text += '\n';
@@ -82,7 +105,14 @@
         }
         function walk(node) {
             if (node.nodeType === 3) {
-                if (omitWhitespace(node, vis)) return;
+                if (!node.textContent || omitWhitespace(node, vis)) return;
+                const marker = numericSuperscript(node);
+                if ((previousMarker || marker) && /[\p{L}\p{N}]$/u.test(text.slice(-2)) &&
+                    /^[\p{L}\p{N}]/u.test(node.textContent)) {
+                    parts.push({ text: ' ', boundary: true, start: text.length });
+                    text += ' ';
+                }
+                previousMarker = marker;
                 parts.push({ text: node.textContent, node, start: text.length });
                 text += node.textContent;
                 return;
@@ -139,9 +169,20 @@
         }
         const query = normalize(quote).trim();
         const before = normalize(prefix).trim(), after = normalize(suffix).trim();
+        const projection = document.projection || (document.projection = project(document.parts));
+        const result = match(projection, query, before, after);
+        // Quotes saved before numeric superscripts were separated may include
+        // the joined word in the quote itself, its prefix or its suffix.
+        if (result.status !== 'quote_not_found' && result.status !== 'quote_context_mismatch') return result;
+        const keep = part => !(part.boundary && part.text === ' ');
+        if (document.parts.every(keep)) return result;
+        const legacy = match(project(document.parts.filter(keep)), query, before, after);
+        return legacy.status === 'quote_not_found' ? result : legacy;
+    }
+
+    function match(projection, query, before, after) {
         const candidates = new Map();
         let found = false;
-        const projection = document.projection || (document.projection = project(document.parts));
         for (let from = 0; from <= projection.text.length - query.length;) {
             const start = projection.text.indexOf(query, from);
             if (start < 0) break;
