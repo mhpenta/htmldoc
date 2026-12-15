@@ -191,6 +191,36 @@ func TestDefaultSplitterSkipParity(t *testing.T) {
 	}
 }
 
+func TestDefaultSplitterRecoversFromSentencizerRegexpPanic(t *testing.T) {
+	// sentencizer v0.3.0 compiles an unescaped regex for abbreviations like "e.g"
+	// where "." matches ")" in " E)G", then passes "E)G" back into regexp.MustCompile.
+	raw := []byte(`<body><p>First paragraph before trigger.</p><p>Example e.g. malformed text E)G. followed by more text.</p><p>Final paragraph.</p></body>`)
+	sm, err := htmldoc.ParseSourceMap(t.Context(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks := chunk.SourceMap(sm, chunk.Options{TargetBytes: 20})
+	if len(chunks) == 0 {
+		t.Fatal("expected non-empty chunks")
+	}
+	if got := rejoin(chunks); got != sm.Text {
+		t.Fatalf("rejoined text mismatch:\ngot:  %q\nwant: %q", got, sm.Text)
+	}
+	end := 0
+	for _, c := range chunks {
+		if c.Start != end {
+			t.Fatalf("chunk start=%d want=%d", c.Start, end)
+		}
+		if sm.Text[c.Start:c.End] != c.Text {
+			t.Fatalf("chunk slice mismatch for [%d:%d]", c.Start, c.End)
+		}
+		end = c.End
+	}
+	if end != len(sm.Text) {
+		t.Fatalf("final end=%d want=%d", end, len(sm.Text))
+	}
+}
+
 func BenchmarkSourceMap(b *testing.B) {
 	para := "<p>Revenue grew 18.4% year over year to $1,240.5 million. Operating margin expanded by 210 bps in Q3. Management expects continued momentum across enterprise accounts.</p>"
 	tbl := "<table><tr><td>Metric</td><td>Q3 2025</td><td>Q3 2024</td></tr><tr><td>Revenue</td><td>$1,240</td><td>$1,048</td></tr></table>"

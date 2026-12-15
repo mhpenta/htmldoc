@@ -10,6 +10,7 @@ package chunk
 import (
 	"context"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/mhpenta/htmldoc"
@@ -49,14 +50,60 @@ type Chunk struct {
 	Start, End int
 }
 
+var segmenterPools sync.Map // map[string]*sync.Pool
+
+func segmenterPool(language string) *sync.Pool {
+	if pool, ok := segmenterPools.Load(language); ok {
+		return pool.(*sync.Pool)
+	}
+	lang := language
+	created := &sync.Pool{
+		New: func() any {
+			return sentencizer.NewSegmenter(lang)
+		},
+	}
+	actual, _ := segmenterPools.LoadOrStore(language, created)
+	return actual.(*sync.Pool)
+}
+
+// hasSentencePunctuation returns false for pure-ASCII text containing none of
+// '.', '!', or '?'. Non-ASCII text returns true so unicode terminators (e.g.
+// '。', '！', '？', '…') still go through sentencizer.
+func hasSentencePunctuation(s string) bool {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= utf8.RuneSelf {
+			return true
+		}
+		if b == '.' || b == '!' || b == '?' {
+			return true
+		}
+	}
+	return false
+}
+
 func defaultSplitter(language string) SentenceSplitter {
 	if language == "" {
 		language = "en"
 	}
-	segmenter := sentencizer.NewSegmenter(language)
-	return func(text string) []Span {
-		raw := segmenter.TextSpans(text)
-		spans := make([]Span, len(raw))
+	pool := segmenterPool(language)
+	return func(text string) (spans []Span) {
+		if !hasSentencePunctuation(text) {
+			return []Span{{Start: 0, End: len(text)}}
+		}
+		seg := pool.Get().(sentencizer.Segmenter)
+		defer pool.Put(seg)
+		defer func() {
+			if recover() != nil {
+				// sentencizer v0.3.0 compiles an unescaped regex from matched
+				// abbreviation text (e.g. " E)G." matched against "e.g") and can
+				// panic in regexp.MustCompile. Returning nil falls back to keeping
+				// the whole block intact with exact SourceMap byte offsets.
+				spans = nil
+			}
+		}()
+		raw := seg.TextSpans(text)
+		spans = make([]Span, len(raw))
 		for i, s := range raw {
 			spans[i] = Span{Start: s.Start, End: s.End}
 		}
