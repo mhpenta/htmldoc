@@ -111,6 +111,14 @@ Or wrap an already-parsed `*htmldoc.SourceMap` with `anchor.New(sm)`.
 
 ### Structure-aware chunking (`chunk`)
 
+`chunk.FromText` accepts plain UTF-8 text. It treats each line as a prose block and preserves whitespace, including CRLF. For every returned chunk `c`, `c.Text == text[c.Start:c.End]`.
+
+```go
+chunks := chunk.FromText(text, chunk.Options{TargetBytes: 700})
+```
+
+The target is a soft limit. By default, chunks can end at sentence or line boundaries. Set `BlockOnly: true` to split only between lines.
+
 `github.com/mhpenta/htmldoc/chunk` splits a `SourceMap` into contiguous byte-offset chunks that preserve whole table rows (`<tr>`) and whole sentences across inline markup (using `github.com/sentencizer/sentencizer` by default):
 
 ```go

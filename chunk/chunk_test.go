@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/mhpenta/htmldoc"
 	"github.com/mhpenta/htmldoc/chunk"
@@ -17,6 +18,70 @@ func rejoin(chunks []chunk.Chunk) string {
 		b.WriteString(c.Text)
 	}
 	return b.String()
+}
+
+func TestFromTextPreservesSource(t *testing.T) {
+	text := "  CFO: We recorded €2.5M in services cost of sales. Consistent with guidance.\r\n" +
+		"\r\nAnalyst:\tWas growth <5% in R&D? 📈\nSee <b>notes</b> &amp; details.  "
+	chunks := chunk.FromText(text, chunk.Options{TargetBytes: 35})
+	if len(chunks) < 2 || !strings.Contains(chunks[0].Text, "services cost of sales.") {
+		t.Fatalf("expected a complete first sentence, got %+v", chunks)
+	}
+	if got := rejoin(chunks); got != text {
+		t.Fatalf("rejoined text = %q, want %q", got, text)
+	}
+	end := 0
+	for _, c := range chunks {
+		if c.Start != end || c.End <= c.Start || c.End > len(text) ||
+			!utf8.ValidString(c.Text) || text[c.Start:c.End] != c.Text {
+			t.Fatalf("invalid chunk at byte %d: %+v", end, c)
+		}
+		end = c.End
+	}
+}
+
+func TestFromTextLineBoundaries(t *testing.T) {
+	const line = "Speaker without punctuation\r\n"
+	text := strings.Repeat(line, 4)
+	chunks := chunk.FromText(text, chunk.Options{TargetBytes: 2 * len(line)})
+	if len(chunks) != 2 || chunks[0].Text != line+line || chunks[1].Text != line+line {
+		t.Fatalf("expected two lines per chunk, got %+v", chunks)
+	}
+
+	const first = "First sentence. Second sentence.\n"
+	const last = "Final line"
+	opts := chunk.Options{TargetBytes: 5, BlockOnly: true}
+	chunks = chunk.FromText(first+last, opts)
+	if len(chunks) != 2 || chunks[0].Text != first || chunks[1].Text != last {
+		t.Fatalf("block-only chunks = %+v", chunks)
+	}
+}
+
+func TestFromTextSentenceBoundaries(t *testing.T) {
+	const text = "First sentence. Second sentence.\nThird sentence.\n  \t"
+	chunks := chunk.FromText(text, chunk.Options{TargetBytes: 5})
+	want := []string{"First sentence.", "Second sentence.", "Third sentence."}
+	if len(chunks) != len(want) || rejoin(chunks) != text {
+		t.Fatalf("sentence chunks = %+v", chunks)
+	}
+	for i, c := range chunks {
+		if strings.TrimSpace(c.Text) != want[i] {
+			t.Fatalf("chunk %d = %q, want %q", i, c.Text, want[i])
+		}
+	}
+}
+
+func TestFromTextBlankAndWhole(t *testing.T) {
+	for _, text := range []string{"", " \t\r\n\u00a0"} {
+		if got := chunk.FromText(text, chunk.Options{TargetBytes: 1}); got != nil {
+			t.Fatalf("blank text returned %+v", got)
+		}
+	}
+	const text = "  First.\nSecond.\n"
+	want := []chunk.Chunk{{Text: text, End: len(text)}}
+	if got := chunk.FromText(text, chunk.Options{}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("whole text = %+v, want %+v", got, want)
+	}
 }
 
 func TestChunksKeepSentenceAcrossInlineMarkup(t *testing.T) {

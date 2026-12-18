@@ -1,10 +1,9 @@
-// Package chunk splits an htmldoc.SourceMap into byte-offset chunks that
-// preserve whole table rows and whole sentences across inline markup.
+// Package chunk splits plain text or an htmldoc.SourceMap into contiguous
+// chunks. HTML chunks preserve table rows and sentences across inline markup.
 //
 // Sentence boundaries default to github.com/sentencizer/sentencizer (English
-// by default, configurable via Options.Language). Concatenating Chunk.Text
-// across all returned chunks reproduces SourceMap.Text verbatim, and
-// Chunk.Start/Chunk.End are exact UTF-8 byte offsets into SourceMap.Text.
+// by default, configurable via Options.Language). For non-blank input,
+// concatenating Chunk.Text reproduces the original text verbatim.
 package chunk
 
 import (
@@ -46,7 +45,7 @@ type Options struct {
 	Splitter SentenceSplitter
 }
 
-// Chunk is a contiguous slice of SourceMap.Text with exact byte offsets.
+// Chunk is a slice of the input text at UTF-8 byte offsets [Start, End).
 type Chunk struct {
 	Text       string
 	Start, End int
@@ -127,6 +126,14 @@ func FromHTML(ctx context.Context, raw []byte, parseOpts *htmldoc.ParseOptions, 
 	return SourceMap(sm, opts), nil
 }
 
+// FromText chunks plain UTF-8 text without parsing HTML. Each line is a prose
+// block, so line breaks are eligible boundaries even without punctuation.
+// BlockOnly limits splits to line breaks. All whitespace, including CRLF,
+// is preserved in the original byte ranges. Blank input returns nil.
+func FromText(text string, opts Options) []Chunk {
+	return split(text, opts, nil)
+}
+
 func isAllWhitespace(s string) bool {
 	for i := 0; i < len(s); {
 		b := s[i]
@@ -150,11 +157,20 @@ func isAllWhitespace(s string) bool {
 // (using sentencizer by default) and whole table rows. Returns nil when sm is
 // nil or contains only whitespace.
 func SourceMap(sm *htmldoc.SourceMap, opts Options) []Chunk {
-	if sm == nil || isAllWhitespace(sm.Text) {
+	if sm == nil {
+		return nil
+	}
+	return split(sm.Text, opts, sm)
+}
+
+// split uses the source map's block boundaries for HTML and line boundaries
+// for plain text. Both paths emit slices of the original text.
+func split(text string, opts Options, sm *htmldoc.SourceMap) []Chunk {
+	if isAllWhitespace(text) {
 		return nil
 	}
 	if opts.TargetBytes <= 0 {
-		return []Chunk{{Text: sm.Text, Start: 0, End: len(sm.Text)}}
+		return []Chunk{{Text: text, Start: 0, End: len(text)}}
 	}
 
 	useDefault := !opts.BlockOnly && opts.Splitter == nil
@@ -166,7 +182,7 @@ func SourceMap(sm *htmldoc.SourceMap, opts Options) []Chunk {
 	var chunks []Chunk
 	chunkStart := 0
 	emit := func(end int) {
-		chunks = append(chunks, Chunk{Text: sm.Text[chunkStart:end], Start: chunkStart, End: end})
+		chunks = append(chunks, Chunk{Text: text[chunkStart:end], Start: chunkStart, End: end})
 		chunkStart = end
 	}
 	addBoundary := func(end int) {
@@ -186,6 +202,15 @@ func SourceMap(sm *htmldoc.SourceMap, opts Options) []Chunk {
 		addSentenceBoundaries(splitter, block, offset, addBoundary)
 	}
 
+	if sm == nil {
+		offset := 0
+		for line := range strings.Lines(text) {
+			splitBlock(line, offset)
+			offset += len(line)
+		}
+		return finishChunks(chunks, text, chunkStart)
+	}
+
 	// Process leaf prose blocks and whole table rows in source order. Text
 	// between blocks (including separators) remains part of the same stream.
 	cursor, tableEnd := 0, 0
@@ -194,11 +219,11 @@ func SourceMap(sm *htmldoc.SourceMap, opts Options) []Chunk {
 			continue
 		}
 		if block.Kind == htmldoc.BlockTable && block.Start >= tableEnd {
-			splitBlock(sm.Text[cursor:block.Start], cursor)
+			splitBlock(text[cursor:block.Start], cursor)
 			tableEnd = block.End
 			// Keep a short introductory heading with its table, but don't
 			// fill the start of a substantial table chunk with prior prose.
-			lead := sm.Text[chunkStart:block.Start]
+			lead := text[chunkStart:block.Start]
 			if tableEnd-block.Start >= opts.TargetBytes && len(lead) >= opts.TargetBytes/3 && !isAllWhitespace(lead) {
 				emit(block.Start)
 			}
@@ -213,34 +238,30 @@ func SourceMap(sm *htmldoc.SourceMap, opts Options) []Chunk {
 		if !inTable && index+1 < len(sm.Blocks) && sm.Blocks[index+1].Parent == index {
 			continue
 		}
-		splitBlock(sm.Text[cursor:block.Start], cursor)
+		splitBlock(text[cursor:block.Start], cursor)
 		if inTable {
 			addBoundary(block.End)
 		} else {
-			splitBlock(sm.Text[block.Start:block.End], block.Start)
+			splitBlock(text[block.Start:block.End], block.Start)
 		}
 		cursor = block.End
 	}
-	splitBlock(sm.Text[cursor:], cursor)
+	splitBlock(text[cursor:], cursor)
+	return finishChunks(chunks, text, chunkStart)
+}
 
-	if chunkStart < len(sm.Text) {
-		if len(chunks) > 0 && isAllWhitespace(sm.Text[chunkStart:]) {
-			last := len(chunks) - 1
-			start := chunks[last].Start
-			chunks[last] = Chunk{
-				Text:  sm.Text[start:],
-				Start: start,
-				End:   len(sm.Text),
-			}
-		} else {
-			chunks = append(chunks, Chunk{
-				Text:  sm.Text[chunkStart:],
-				Start: chunkStart,
-				End:   len(sm.Text),
-			})
-		}
+// Keep any trailing whitespace with the previous chunk.
+func finishChunks(chunks []Chunk, text string, start int) []Chunk {
+	if start == len(text) {
+		return chunks
 	}
-	return chunks
+	if len(chunks) > 0 && isAllWhitespace(text[start:]) {
+		last := &chunks[len(chunks)-1]
+		last.Text = text[last.Start:]
+		last.End = len(text)
+		return chunks
+	}
+	return append(chunks, Chunk{Text: text[start:], Start: start, End: len(text)})
 }
 
 var lineWhitespace = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ")
